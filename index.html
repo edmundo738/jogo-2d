@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jogo 2D - Bola Vermelha</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="game-wrapper">
+    <h1>Bola Vermelha: Escape dos Obstáculos</h1>
+    <p class="instructions">
+      Use <strong>WASD</strong> ou <strong>Setas</strong> para mover. Ative os botões azuis para abrir o portal e chegar na bandeira verde.
+      Evite os blocos escuros e os lasers em movimento.
+    </p>
+    <canvas id="game" width="900" height="520" aria-label="Jogo 2D"></canvas>
+    <div class="hud">
+      <span id="status">Colete os 2 botões para abrir o portal.</span>
+      <button id="restart">Reiniciar</button>
+    </div>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
