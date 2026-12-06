@@ -93,7 +93,9 @@ export class Input {
   }
 
   get jumpPressed() {
-    return this.touchJumpPressed;
+    if (this.touchJumpPressed) return true;
+    return this.pressed.has(' ') || this.pressed.has('w') ||
+      this.pressed.has('arrowup') || this.pressed.has('z');
   }
 
   action(name) {

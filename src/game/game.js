@@ -186,9 +186,6 @@ export class Game {
         if (!g.isBlocking()) continue;
         if (tx >= g.x && tx < g.x + g.w && ty >= g.y && ty < g.y + g.h) return true;
       }
-      for (const c of this.crates) {
-        if (tx + 1 > c.x - c.w / 2 && tx < c.x + c.w / 2 && ty + 1 > c.y - c.h / 2 && ty < c.y + c.h / 2) return true;
-      }
       return false;
     };
 
@@ -443,75 +440,130 @@ export class Game {
   }
 
   /* ------------------------------------------------------------- crates */
-  updateCrates(dt) {
-    for (const c of this.crates) {
-      const hw = c.w / 2, hh = c.h / 2;
-      const b = this.body;
-      // simple player push: if overlapping horizontally and roughly aligned, push
-      const overlapX = Math.abs(b.x - c.x) < hw + b.halfW + 0.06;
-      const overlapY = Math.abs(b.y - c.y) < hh + b.halfH - 0.05;
-      if (overlapX && overlapY && Math.abs(b.vy) < 4) {
-        const dir = Math.sign(b.x - c.x);
-        const pushSpeed = Math.max(1.6, Math.abs(b.vx) * 0.85);
-        if (dir !== 0 && Math.sign(b.vx) === -dir) {
-          const nx = c.x - dir * pushSpeed * dt;
-          if (!this.crateBlocked(c, nx, c.y)) {
-            c.x = nx;
-            c.pushT = 0.12;
-            b.x = c.x + dir * (hw + b.halfW + 0.01);
-            if (Math.random() < 0.25) {
-              audio.cratePush();
-              this.particles.burst(c.x, c.y - hh, 0.2, 3, {
-                speed: 1.2, life: 0.3, size: 0.14, tex: 'smoke', color: 0xb0a090,
-                additive: false, gravity: 2, drag: 3,
-              });
-            }
-          } else {
-            this.engine.shake(0.03);
-          }
-        }
+  /**
+   * Box-vs-tile collision for crates. Returns which axes hit.
+   * Uses the same tile rules as the player so pushing feels consistent.
+   */
+  crateSweep(c, dx, dy) {
+    const hw = c.w / 2, hh = c.h / 2;
+    const solid = (x, y) => this.world.isSolidWorld(x, y);
+    let hitX = 0, hitY = 0;
+
+    if (dx !== 0) {
+      const nx = c.x + dx;
+      const probeY0 = c.y - hh + 0.02;
+      const probeY1 = c.y + hh - 0.02;
+      const leading = dx > 0 ? nx + hw : nx - hw;
+      const blocked =
+        solid(leading, probeY0) || solid(leading, probeY1) || solid(leading, c.y);
+      if (blocked) {
+        hitX = Math.sign(dx);
+        c.x = dx > 0 ? Math.floor(leading) - hw - 0.001 : Math.floor(leading) + 1 + hw + 0.001;
+      } else {
+        c.x = nx;
       }
-      // gravity
-      c.vy -= PHYS.gravity * dt;
-      let ny = c.y + c.vy * dt;
-      const feetBox = { x: c.x, y: ny, hw, hh };
-      const solidBelow = (x, y) => this.world.isSolidWorld(x, y);
-      if (c.vy < 0) {
-        const bottom = ny - hh;
-        if (solidBelow(c.x - hw + 0.02, bottom) || solidBelow(c.x + hw - 0.02, bottom) || solidBelow(c.x, bottom)) {
-          ny = Math.floor(bottom) + 1 + hh + 0.001;
-          if (c.vy < -4) {
-            audio.land(7);
-            this.particles.burst(c.x, ny - hh, 0.2, 6, {
-              speed: 2.4, life: 0.35, size: 0.2, tex: 'smoke', color: 0xc9d6e8, additive: false,
-              gravity: 2, drag: 2.5,
-            });
-          }
-          c.vy = 0;
-          c.grounded = true;
-        } else {
-          c.grounded = false;
-        }
-      }
-      // player standing on a crate? handled as solid below, so just move it
-      c.y = ny;
-      // player pushes up if crate falls on them
-      if (Math.abs(b.x - c.x) < hw + b.halfW && Math.abs(b.y - c.y) < hh + b.halfH) {
-        if (b.y > c.y) b.y = c.y + hh + b.halfH + 0.01;
-      }
-      c.pushT = Math.max(0, c.pushT - dt);
-      c.mesh.position.set(c.x, c.y, c.pushT > 0 ? 0.05 : 0);
-      c.mesh.rotation.z = c.pushT > 0 ? Math.sin(c.pushT * 60) * 0.02 : 0;
-      c.mesh.rotation.y = 0;
     }
+
+    if (dy !== 0) {
+      const ny = c.y + dy;
+      const probeX0 = c.x - hw + 0.02;
+      const probeX1 = c.x + hw - 0.02;
+      const leading = dy > 0 ? ny + hh : ny - hh;
+      const blocked =
+        solid(probeX0, leading) || solid(probeX1, leading) || solid(c.x, leading);
+      if (blocked) {
+        hitY = Math.sign(dy);
+        if (dy < 0) c.y = Math.floor(leading) + 1 + hh + 0.001;
+        else c.y = Math.floor(leading) - hh - 0.001;
+      } else {
+        c.y = ny;
+      }
+    }
+    return { hitX, hitY };
   }
 
-  crateBlocked(c, x, y) {
-    const hw = c.w / 2, hh = c.h / 2;
-    const probe = (px, py) => this.world.isSolidWorld(px, py);
-    return probe(x - hw + 0.02, y + hh - 0.05) || probe(x + hw - 0.02, y + hh - 0.05) ||
-      probe(x - hw + 0.02, y) || probe(x + hw - 0.02, y) ||
-      probe(x, y - hh + 0.05);
+  crateOverlaps(ax, ay, ahw, ahh, c) {
+    return Math.abs(ax - c.x) < ahw + c.w / 2 - 0.02 &&
+      Math.abs(ay - c.y) < ahh + c.h / 2 - 0.02;
+  }
+
+  updateCrates(dt) {
+    const b = this.body;
+
+    for (const c of this.crates) {
+      const hw = c.w / 2, hh = c.h / 2;
+
+      // --- player pushes the crate horizontally
+      if (this.state === 'play' && Math.abs(b.vy) < 6) {
+        const vertOverlap = Math.abs(b.y - c.y) < b.halfH + hh - 0.04;
+        const near = Math.abs(b.x - c.x) < hw + b.halfW + 0.12;
+        if (vertOverlap && near) {
+          const dir = Math.sign(b.x - c.x) || Math.sign(b.vx);
+          const pressingIn = dir !== 0 && Math.sign(b.vx) === -dir && Math.abs(b.vx) > 0.4;
+          if (pressingIn) {
+            const step = Math.max(Math.abs(b.vx) * 0.9, 1.4) * dt;
+            const before = c.x;
+            const r = this.crateSweep(c, -dir * step, 0);
+            if (r.hitX === 0) {
+              c.pushT = 0.14;
+              // keep the player out of the crate face
+              b.x = c.x + dir * (hw + b.halfW + 0.002);
+              if (Math.random() < 0.14) {
+                audio.cratePush();
+                this.particles.burst(
+                  c.x + dir * hw, c.y - hh * 0.4, 0.1, 2, {
+                    speed: 0.9, life: 0.35, size: 0.13, tex: 'smoke',
+                    color: 0xbfae95, additive: false, gravity: 1.4, drag: 3,
+                  });
+              }
+            } else {
+              // blocked: stop the player against it
+              b.x = c.x + dir * (hw + b.halfW + 0.002);
+              b.vx = 0;
+            }
+          }
+        }
+      }
+
+      // --- gravity
+      c.vy = Math.max(c.vy - PHYS.gravity * dt, -PHYS.maxFall);
+      const wasAir = !c.grounded;
+      const r2 = this.crateSweep(c, 0, c.vy * dt);
+      if (r2.hitY < 0) {
+        if (c.vy < -5 && wasAir) {
+          audio.land(6);
+          this.engine.shake(0.08);
+          this.particles.burst(c.x, c.y - hh, 0.1, 7, {
+            speed: 2.2, life: 0.4, size: 0.22, tex: 'smoke', color: 0xc9d6e8,
+            additive: false, gravity: 2, drag: 2.4, angle: -Math.PI / 2, spread: 2.4, flatY: true,
+          });
+        }
+        c.grounded = true;
+        c.vy = 0;
+      } else if (r2.hitY > 0) {
+        c.vy = 0;
+      } else {
+        c.grounded = false;
+      }
+
+      // --- the player can stand on a crate
+      if (this.crateOverlaps(b.x, b.y, b.halfW, b.halfH, c)) {
+        const fromAbove = b.y > c.y + hh * 0.2;
+        if (fromAbove) {
+          b.y = c.y + hh + b.halfH + 0.002;
+          if (b.vy < 0) {
+            this.handleBodyEvents({ landed: true, landedV: -b.vy * 0.8 });
+            b.vy = 0;
+          }
+          b.grounded = true;
+          b.jumpsLeft = PHYS.maxJumps;
+        }
+      }
+
+      c.pushT = Math.max(0, c.pushT - dt);
+      c.mesh.position.set(c.x, c.y, c.pushT > 0 ? 0.07 : 0);
+      c.mesh.rotation.z = c.pushT > 0 ? Math.sin(c.pushT * 90) * 0.03 : 0;
+    }
   }
 
   /* ------------------------------------------------------------- update */
@@ -680,7 +732,7 @@ export class Game {
     // buttons
     const pressedGroups = new Set();
     for (const b of this.buttons) {
-      const near = Math.abs(body.x - b.x) < 0.55 && Math.abs((body.y - body.halfH) - b.y) < 0.5 && body.vy <= 0.6;
+      const near = Math.abs(body.x - b.x) < 0.62 && Math.abs((body.y - body.halfH) - b.y) < 0.55;
       if (near) {
         const was = b.pressed;
         if (b.press()) {
@@ -700,8 +752,8 @@ export class Game {
     // plates: active while a crate or the player rests on them
     for (const p of this.plates) {
       const crateOn = this.crates.some((c) =>
-        Math.abs(c.x - p.x) < 0.62 && Math.abs((c.y - c.h / 2) - p.y) < 0.35);
-      const playerOn = Math.abs(body.x - p.x) < 0.5 && Math.abs((body.y - body.halfH) - p.y) < 0.35;
+        Math.abs(c.x - p.x) < 0.7 && Math.abs((c.y - c.h / 2) - p.y) < 0.45);
+      const playerOn = Math.abs(body.x - p.x) < 0.6 && Math.abs((body.y - body.halfH) - p.y) < 0.45;
       const now = crateOn || playerOn;
       if (now !== p.active) {
         if (now) {
@@ -780,10 +832,18 @@ export class Game {
 
   collect() {
     const b = this.body;
+    const feet = b.y - b.halfH;
+    // measure from the chassis *and* the feet, so gems hovering just above the
+    // floor are grabbed by a running robot
+    const near = (g, rx, ry) => {
+      const dyBody = Math.abs(b.y - g.y);
+      const dyFeet = Math.abs(feet - g.y);
+      return Math.abs(b.x - g.x) < rx && Math.min(dyBody, dyFeet) < ry;
+    };
     const R = 0.62;
     for (const g of this.gems) {
       if (g.taken) continue;
-      if (Math.hypot(b.x - g.x, b.y - g.y) < R) {
+      if (near(g, 0.62, 0.72)) {
         g.collect();
         this.gemCount++;
         this.gemCombo++;
@@ -812,7 +872,7 @@ export class Game {
     }
     for (const d of this.discs) {
       if (d.taken) continue;
-      if (Math.hypot(b.x - d.x, b.y - d.y) < R + 0.1) {
+      if (near(d, 0.72, 0.8) || Math.hypot(b.x - d.x, b.y - d.y) < R + 0.1) {
         d.collect();
         this.discCount++;
         audio.disc();
@@ -831,7 +891,7 @@ export class Game {
     }
     for (const k of this.keys) {
       if (k.taken) continue;
-      if (Math.hypot(b.x - k.x, b.y - k.y) < R + 0.15) {
+      if (near(k, 0.78, 0.85) || Math.hypot(b.x - k.x, b.y - k.y) < R + 0.15) {
         k.collect();
         this.keyCount++;
         this.openGroups = this.openGroups || new Set();

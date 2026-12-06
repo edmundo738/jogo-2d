@@ -3,12 +3,15 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "ARANHA-9 — puzzle platformer 2.5D com IK de aranha",
+  "description": "ARANHA-9 \u2014 puzzle platformer 2.5D com IK de aranha",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs && node test/headless.mjs && node test/puzzles.mjs",
+    "test:logic": "node test/run.mjs",
+    "test:game": "node test/headless.mjs && node test/puzzles.mjs",
+    "test:preview": "node test/preview.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"
