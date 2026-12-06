@@ -182,7 +182,7 @@ export class Engine {
     this.time += dt;
     const zoom = view.zoom ?? 1;
     // desired world height on screen, then derive the camera distance from the FOV
-    const viewH = clamp(11.2 / zoom, 8, 16);
+    const viewH = clamp(10.0 / zoom, 7.5, 15);
     const halfH = viewH / 2;
     const aspect = Math.max(0.6, this.width / this.height);
     const halfW = halfH * aspect;

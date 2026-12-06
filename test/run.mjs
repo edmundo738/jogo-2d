@@ -1,7 +1,7 @@
 import { makeBody, stepBody } from '../src/game/physics.js';
 import { TileWorld, makeLevelGrid, T } from '../src/game/world.js';
 import { solveTwoBone, SpiderLegs } from '../src/game/ik.js';
-import { PHYS } from '../src/game/constants.js';
+import { PHYS, IK } from '../src/game/constants.js';
 import { LEVELS } from '../src/game/levels.js';
 import { simulateReach } from './reach2.mjs';
 
@@ -168,11 +168,48 @@ console.log('\nIK');
     x += 4 * (1 / 60);
     legs.update(1 / 60, x, 2.5, 4, true);
   }
+  // Measure from the hip the IK actually aims from (body + hipHeight), not from the
+  // body centre: the legs hang below the chassis.
+  const hipY = 2.5 + (IK.hipHeight ?? 0.24);
   const feet1 = legs.legs.map((l) => ({ ...l.foot }));
-  ok(feet1.every((f, i) => Math.hypot(f.x - (x + legs.legs[i].hipX), f.y - 2.25) < legs.L1 + legs.L2 + 0.01),
+  ok(feet1.every((f, i) => Math.hypot(f.x - (x + legs.legs[i].hipX), f.y - hipY) < legs.L1 + legs.L2 + 0.01),
     'every foot stays within leg reach',
-    JSON.stringify(feet1.map((f, i) => Math.hypot(f.x - (x + legs.legs[i].hipX), f.y - 2.25).toFixed(2))));
-  ok(feet1.every((f) => Math.abs(f.y - 2) < 0.15), 'feet stay on the floor while walking');
+    JSON.stringify(feet1.map((f, i) => Math.hypot(f.x - (x + legs.legs[i].hipX), f.y - hipY).toFixed(2))));
+  const landed = legs.legs.filter((l) => !l.stepping && l.lift < 0.01);
+  ok(landed.length >= 2, 'several feet are planted at any moment', String(landed.length));
+  ok(landed.every((l) => Math.abs(l.foot.y - 2) < 0.15), 'planted feet stay on the floor',
+    JSON.stringify(landed.map((l) => l.foot.y.toFixed(2))));
+  // --- IK regressions found by the gameplay bot
+  ok(legs.legs.every((l) => l.foot.y >= 1.9), 'no foot sinks through the floor',
+    JSON.stringify(legs.legs.map((l) => l.foot.y.toFixed(2))));
+  {
+    // never more than half the legs in the air (spider gait, always standing)
+    const legs2 = new SpiderLegs(w, { L1: 0.56, L2: 0.56, hipHeight: 0.24, restRadius: 0.5 });
+    legs2.plantAll(4, 2.5);
+    let worstAir = 0;
+    let tallest = 0;
+    let px = 4;
+    for (let i = 0; i < 300; i++) {
+      px += 5 * (1 / 60);
+      legs2.update(1 / 60, px, 2.5, 5, true);
+      worstAir = Math.max(worstAir, legs2.legs.filter((l) => l.stepping).length);
+      const hy = legs2.hipY(2.5);
+      for (const l of legs2.legs) {
+        tallest = Math.max(tallest, Math.hypot(l.foot.x - (px + l.hipX), l.foot.y - hy) / (legs2.L1 + legs2.L2));
+      }
+    }
+    ok(worstAir <= 4, 'never more than half the legs lift at once', String(worstAir));
+    ok(tallest <= 1.0, 'legs never hyper-extend', tallest.toFixed(2));
+  }
+  {
+    // airborne: legs curl in instead of dangling stretched
+    const legs3 = new SpiderLegs(w, { L1: 0.56, L2: 0.56, hipHeight: 0.24, restRadius: 0.5 });
+    legs3.plantAll(4, 2.5);
+    for (let i = 0; i < 30; i++) legs3.update(1 / 60, 4, 5.5, 0, false);
+    const hy = legs3.hipY(5.5);
+    const far = Math.max(...legs3.legs.map((l) => Math.hypot(l.foot.x - (4 + l.hipX), l.foot.y - hy) / (legs3.L1 + legs3.L2)));
+    ok(far <= 0.95, 'legs tuck in while airborne', far.toFixed(2));
+  }
   const stepped = feet1.filter((f, i) => Math.abs(f.x - feet0[i].x) > 0.1).length;
   ok(stepped >= 6, 'most legs stepped while walking', stepped);
   ok(legs.legs.filter((l) => l.stepping).length < 8, 'not all legs lift at once');

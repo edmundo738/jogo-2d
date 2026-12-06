@@ -94,9 +94,10 @@ export class PlayerView {
     this.world = world;
     this.legs = new SpiderLegs(world, {
       count: IK.legCount,
-      L1: 0.42,
-      L2: 0.42,
+      L1: 0.56,
+      L2: 0.56,
       restRadius: 0.5,
+      hipHeight: IK.hipHeight,
       stepThreshold: 0.2,
       stepTime: IK.stepTime,
       stepLift: IK.stepLift,
@@ -109,7 +110,6 @@ export class PlayerView {
     this.legGroup.visible = true;
     this.shadow.visible = true;
     this.legs.plantAll(body.x, body.y + 0.1);
-    this.legs.tuck();
     this.time = 0;
     this.squash = 1;
   }
@@ -140,11 +140,11 @@ export class PlayerView {
     const bobFreq = grounded ? 8 + speed * 1.4 : 2.2;
     this.bob = grounded ? Math.sin(this.time * bobFreq) * 0.012 * (1 + speed * 0.2) : 0;
 
-    const bodyY = body.y + 0.16 + this.bob;
+    const bodyY = body.y + IK.hipHeight + this.bob;
     this.group.position.set(body.x, bodyY, 0);
     this.tilt = damp(this.tilt, -body.vx * 0.014, 10, dt);
     this.group.rotation.z = this.tilt;
-    const base = 1.22;
+    const base = 1.06;
     this.body.scale.set(
       base * (2 - this.squash) * this.squash,
       base * this.squash * this.stretch,
@@ -172,9 +172,9 @@ export class PlayerView {
       const leg = legs[i];
       const { upper, lower, joint, foot, z } = this.legMeshes[i];
       const hipX = body.x + leg.hipX;
-      const hipY = body.y + 0.16;
+      const hipY = this.legs.hipY(body.y);
       // front legs are longer / lifted for that "alert spider" silhouette
-      const front = leg.idx === 0 ? 1.08 : 1;
+      const front = leg.idx === 0 ? 1.12 : leg.idx === 3 ? 0.96 : 1;
       const lift = leg.lift * front;
       const sol = solveTwoBone(
         hipX, hipY,

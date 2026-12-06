@@ -21,60 +21,59 @@ function base(w, h) {
 /* 1 — BOOT SEQUENCE : movement, jumping, first spikes                */
 /* ------------------------------------------------------------------ */
 const level1 = () => {
-  const w = 42, h = 16;
+  const w = 44, h = 16;
   const L = base(w, h);
   L.name = 'BOOT SEQUENCE';
   L.subtitle = 'sistema: acordando';
   L.hint = 'A / D para andar · ESPAÇO para pular · ESPAÇO no ar = salto duplo';
   L.tint = 0x8fd0ff;
   L.accent = 0x6ff2ff;
-  L.spawn = { x: 3.2, y: 2.5 };
-  L.exit = { x: 38, y: 9.45 };
+  L.spawn = { x: 2.6, y: 2.5 };
+  L.exit = { x: 39, y: 9.45 };
   L.build = (g) => {
-    g.rect(0, 0, w, 2, T.STONE);            // ground, surface at y=2
+    g.rect(0, 0, w, 2, T.STONE);            // ground, surface y=2
     g.rect(0, 0, 1, h, T.STONE);
     g.rect(w - 1, 0, 1, h, T.STONE);
     g.rect(0, h - 1, w, 1, T.STONE);
 
-    // acid gap
+    // wide, readable acid gap (x=10..14) with a stone island in the middle
     g.clear(10, 0, 4, 2);
     g.rect(10, 0, 4, 2, T.ACID);
-    g.rect(11, 3, 2, 1, T.METAL);           // safety stepping stone
+    g.rect(11, 2, 2, 1, T.STONE);           // island surface y=3, breaks the gap in two
 
-    // spikes on the ground
-    g.rect(17, 2, 2, 1, T.SPIKE);
+    // spikes
+    g.rect(18, 2, 2, 1, T.SPIKE);
 
-    // staircase
-    g.rect(21, 3, 4, 1, T.METAL);
-    g.rect(26, 5, 4, 1, T.METAL);
-    g.rect(31, 7, 4, 1, T.METAL);
-    g.rect(33, 8, 7, 1, T.STONE);           // exit shelf (surface y=9)
+    // staircase up to the exit shelf
+    g.rect(21, 3, 4, 1, T.METAL);           // surface 4
+    g.rect(26, 5, 4, 1, T.METAL);           // surface 6
+    g.rect(31, 7, 4, 1, T.METAL);           // surface 8
+    g.rect(34, 8, 7, 1, T.STONE);           // surface 9, exit shelf
 
-    // bonus perch with the meta disc
-    g.rect(35, 11, 3, 1, T.METAL);
+    // meta perch
+    g.rect(36, 11, 3, 1, T.METAL);          // surface 12
 
-    // scenery blocks
+    // scenery
     g.rect(6, 2, 1, 2, T.STONE);
     g.rect(24, 2, 2, 3, T.STONE);
   };
   L.gems = [
-    { x: 5.2, y: 3.45 }, { x: 8.6, y: 3.45 },
-    { x: 12, y: 4.45 },
-    { x: 18, y: 4.3 },
-    { x: 22.5, y: 4.45 }, { x: 27.5, y: 6.45 },
-    { x: 32.5, y: 8.45 }, { x: 36.5, y: 9.45 },
-    { x: 36.5, y: 12.45 },
+    { x: 4.6, y: 3.45 }, { x: 7.6, y: 3.45 },
+    { x: 11.5, y: 4.2 }, { x: 13, y: 3.45 },
+    { x: 18.5, y: 3.45 },
+    { x: 22.5, y: 4.45 }, { x: 27.5, y: 6.45 }, { x: 32, y: 8.45 },
+    { x: 36.5, y: 9.45 }, { x: 37, y: 12.45 },
   ];
-  L.discs = [{ x: 36.5, y: 12.45 }];
+  L.discs = [{ x: 37, y: 12.45 }];
   L.lamps = [
     { x: 8, y: 8, color: 0x6ff2ff, intensity: 24 },
     { x: 24, y: 10, color: 0xffb3f0, intensity: 20 },
-    { x: 37, y: 12, color: 0x67ffb0, intensity: 20 },
+    { x: 38, y: 12, color: 0x67ffb0, intensity: 20 },
   ];
   L.checkpoints = [{ x: 22.5, y: 4.45 }];
   L.decor = [
-    { x: 5, y: 2, type: 'pipes' }, { x: 15, y: 2, type: 'vent' },
-    { x: 28, y: 2, type: 'pipes' }, { x: 40, y: 2, type: 'vent' },
+    { x: 5, y: 2, type: 'pipes' }, { x: 16, y: 2, type: 'vent' },
+    { x: 29, y: 2, type: 'pipes' }, { x: 41, y: 2, type: 'vent' },
   ];
   return L;
 };

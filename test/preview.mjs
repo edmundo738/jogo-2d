@@ -72,7 +72,7 @@ audio.enabled = false;
 const game = new Game();
 // swap the GPU renderer for an SVG one that we can rasterise
 const svg = new SVGRenderer();
-const W = 1100, H = 620;
+const W = 960, H = 540;
 svg.setSize(W, H);
 svg.setClearColor(new THREE.Color(0x0a1424));
 game.engine.composer.render = () => svg.render(game.engine.scene, game.engine.camera);
@@ -80,11 +80,11 @@ game.engine.renderer.setSize = () => {};
 game.engine.composer.setSize = () => {};
 
 const levelArg = process.argv[2] ? parseInt(process.argv[2], 10) : 0;
-const frames = process.argv[3] ? parseInt(process.argv[3], 10) : 40;
+const frames = process.argv[3] ? parseInt(process.argv[3], 10) : 6;
 game.startRun(levelArg);
 for (let i = 0; i < frames; i++) {
   game.input.down.clear();
-  if (levelArg !== 2) game.input.down.add('d');
+  game.input.pressed.clear();
   game.loop(performance.now() + i * 16);
 }
 // colourise so the SVG preview is readable (SVG ignores textures)
@@ -107,6 +107,11 @@ const colorize = (root) => {
 const zoom = process.argv[4] ? parseFloat(process.argv[4]) : 1;
 const camOverride = process.argv[5];
 
+// teleport to a specific spot for the shot
+if (process.argv[6]) {
+  const [px, py] = process.argv[6].split(',').map(Number);
+  game.body.x = px; game.body.y = py;
+}
 // force the camera to settle
 game.engine.camBase.x = game.body.x;
 game.engine.camBase.y = game.body.y + 1;

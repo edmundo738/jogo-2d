@@ -14,7 +14,7 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # build de produção em dist/
 npm run preview  # serve o build
-npm test         # física, IK, níveis e alcançabilidade
+npm test         # física, IK, níveis, puzzles e um bot jogando do início ao fim
 node test/headless.mjs  # smoke test do jogo inteiro (jsdom + stub de WebGL)
 ```
 
@@ -37,12 +37,25 @@ O corpo é um sprite 2D com squash & stretch; as **8 patas são IK de dois ossos
 a cada frame em 2D (`src/game/ik.js`) e desenhado como meshes 3D — então elas recebem luz e
 sombra reais.
 
-- **Gait alternado**: as pernas andam em dois grupos, então nunca levantam todas juntas.
+- **Quadril unificado**: IK e render usam a mesma altura de quadril (`IK.hipHeight`), então
+  as patas dobram em vez de ficarem sempre esticadas no limite.
+- **Gait de aranha**: no máximo **metade** das pernas fica no ar por vez; as pernas que mais
+  se deslocaram do repouso são as primeiras a dar o passo, e a perna espelhada do mesmo
+  grupo espera a vez. Em corrida dá para ver 2 patas no ar e 6 no chão.
 - **Auto-plantio**: cada pé procura a superfície mais próxima (chão, parede ou teto) e só
   dá o passo quando a distância até o repouso passa do limiar.
-- **Clamp de alcance**: alvo e arco do passo são limitados ao alcance da perna, então a
-  perna nunca "desconecta" nem estica de forma impossível.
-- **Tuck no salto**: ao pular os pés se recolhem; ao pousar a mola de squash entra.
+- **Clamp de alcance**: quando um pé sai do alcance ele volta para o **chão** dentro do
+  círculo da perna (não para um ponto no ar), então o apoio nunca parece flutuando.
+  Garantia testada: nenhuma perna passa de 1.0x o comprimento (sem hiperextensão).
+- **Tuck no salto**: no ar as patas se recolhem sob o chassi em direção ao corpo; ao pousar
+  a mola de squash entra.
+
+### Regra de dano (por que o jogo é justo)
+
+Espinho não é parede: o corpo pode encostar na coluna dele enquanto ainda está no chão.
+Por isso o espinho só fere quando o corpo está **sobre** a coluna e **não está subindo**
+de um pulo — qualquer pulo iniciado antes da faixa passa. Caiu em cima do espinho, morreu.
+Ácido e espuma preenchem a célula inteira e usam teste de penetração.
 
 ## Sistemas de game feel (`src/game/feel.js`)
 
@@ -85,8 +98,10 @@ src/
   audio/      síntese WebAudio (SFX + música)
   ui/         HUD, menus e input (teclado + touch)
 test/
-  run.mjs     física, IK, integridade dos níveis (78 asserções)
+  run.mjs     física, IK, integridade dos níveis (83 asserções)
   reach2.mjs  prova de alcançabilidade por simulação
-  headless.mjs  sobe o jogo real em jsdom com stub de WebGL (44 asserções)
+  headless.mjs  sobe o jogo real em jsdom com stub de WebGL (35 asserções)
+  puzzles.mjs   resolução dos puzzles de cada nível com um agente (20 asserções)
+  gameplay.mjs  bot jogando: atravessa o ácido, sobe a escada, coleta gemas (9 asserções)
   preview.mjs   renderiza uma cena com SVGRenderer + resvg (inspeção visual)
 ```

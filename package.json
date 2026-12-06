@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node test/run.mjs && node test/headless.mjs && node test/puzzles.mjs",
+    "test": "node test/run.mjs && node test/headless.mjs && node test/puzzles.mjs && node test/gameplay.mjs",
     "test:logic": "node test/run.mjs",
     "test:game": "node test/headless.mjs && node test/puzzles.mjs",
     "test:preview": "node test/preview.mjs"

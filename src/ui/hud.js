@@ -111,7 +111,8 @@ export class HUD {
   }
 
   /* ---------------------------------------------------------- title */
-  showTitle(onStart, best = {}) {
+  showTitle(onStart, best = {}, onSelectLevel = null) {
+    this._onSelectLevel = onSelectLevel;
     const art = document.createElement('canvas');
     art.width = 320; art.height = 200;
     const ctx = art.getContext('2d');
@@ -156,7 +157,8 @@ export class HUD {
           <div class="stat cyan"><div class="v">${best.gems ?? 0}</div><div class="k">cristais</div></div>
           <div class="stat green"><div class="v">${best.levels ?? 0}/5</div><div class="k">setores</div></div>
         </div>
-        <button class="btn" id="btn-start">▸ INICIAR PROTOCOLO</button>
+        <button class="btn" id="btn-start">▸ ${(best.levels ?? 0) > 0 ? 'CONTINUAR PROTOCOLO' : 'INICIAR PROTOCOLO'}</button>
+        <div class="badge-row" id="level-select"></div>
         <button class="btn ghost" id="btn-howto" style="margin-top:8px">COMO JOGAR</button>
       </div>
     `;
@@ -164,6 +166,23 @@ export class HUD {
     this.overlay.classList.add('show');
     audio.startMusic();
     $('#btn-start').onclick = () => { audio.uiSelect(); onStart(); };
+    const unlocked = Math.min(5, Math.max(1, (best.levels ?? 0) + 1));
+    if (onSelectLevel && unlocked > 1) {
+      const box = $('#level-select');
+      box.innerHTML = '<span class="badge" style="align-self:center">setores</span>';
+      for (let i = 0; i < 5; i++) {
+        const b = document.createElement('button');
+        b.className = 'badge' + (i < unlocked ? ' on' : '');
+        b.style.cursor = i < unlocked ? 'pointer' : 'not-allowed';
+        b.style.background = 'transparent';
+        b.style.font = 'inherit';
+        b.textContent = String(i + 1).padStart(2, '0');
+        if (i < unlocked) {
+          b.onclick = () => { audio.uiSelect(); onSelectLevel(i); };
+        }
+        box.appendChild(b);
+      }
+    }
     $('#btn-howto').onclick = () => {
       audio.uiSelect();
       this.showHowTo(() => this.showTitle(onStart, best));
@@ -208,6 +227,12 @@ export class HUD {
         <div class="row">
           <button class="btn" id="btn-resume">CONTINUAR</button>
           <button class="btn ghost" id="btn-mute">${muted ? 'SOM OFF' : 'SOM ON'}</button>
+        </div>
+        <div class="badge-row" style="justify-content:flex-start; margin:6px 0 2px">
+          <span class="badge on">A D — andar</span>
+          <span class="badge on">ESPAÇO — pulo duplo</span>
+          <span class="badge on">parede + ESPAÇO — wall jump</span>
+          <span class="badge on">R — reiniciar</span>
         </div>
         <div class="row">
           <button class="btn ghost" id="btn-restart">REINICIAR NÍVEL</button>

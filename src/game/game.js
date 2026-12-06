@@ -79,7 +79,11 @@ export class Game {
 
     this.setupLightsHooks();
     this.bindGlobalEvents();
-    this.hud.showTitle(() => this.startRun(0), save);
+    this.hud.showTitle(
+      () => this.startRun(Math.max(0, Math.min(4, (save.levels ?? 0)))),
+      save,
+      (i) => this.startRun(i)
+    );
 
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
@@ -291,7 +295,12 @@ export class Game {
     this.hud.clearOverlay();
     this.disposeLevel();
     this.hud.hide();
-    this.hud.showTitle(() => this.startRun(0), loadSave());
+    const sv = loadSave();
+    this.hud.showTitle(
+      () => this.startRun(Math.max(0, Math.min(4, sv.levels ?? 0))),
+      sv,
+      (i) => this.startRun(i)
+    );
     audio.startMusic();
   }
 
@@ -316,6 +325,11 @@ export class Game {
     this.state = 'win';
     audio.stopMusic();
     this.hud.showWin(data, { onMenu: () => this.toMenu() });
+  }
+
+  /** Gates still shut that matter for the exit route (keys are consumed, timers are on). */
+  lockedGateCount() {
+    return this.gates.filter((g) => !this.openGroups.has(g.group) && g.isBlocking()).length;
   }
 
   completeLevel() {
@@ -645,9 +659,24 @@ export class Game {
 
     // exit
     const p = this.portal;
-    if (this.deathT <= 0 && Math.hypot(body.x - p.x, body.y - p.y) < 1.3) {
-      this.completeLevel();
+    if (this.deathT <= 0 && Math.hypot(body.x - p.x, body.y - p.y) < 1.35) {
+      const locked = this.lockedGateCount();
+      if (locked > 0) {
+        if (!this.exitBlockHintT || this.exitBlockHintT <= 0) {
+          this.exitBlockHintT = 4;
+          audio.gateClose();
+          this.engine.shake(0.12);
+          this.hud.showHint(`a saída está bloqueada: ${locked} grade(s) fechada(s) no setor`, 2.4);
+          this.particles.burst(p.x, p.y + 0.8, 0.3, 12, {
+            speed: 3.4, life: 0.5, size: 0.22, tex: 'spark',
+            color: [0xff5d73, 0xffffff], drag: 2,
+          });
+        }
+      } else {
+        this.completeLevel();
+      }
     }
+    this.exitBlockHintT = Math.max(0, (this.exitBlockHintT || 0) - dt);
 
     // camera + feel
     this.updateVisualsOnly(dt);
@@ -923,19 +952,35 @@ export class Game {
   }
 
   checkHazards(dt) {
+    if (this.state !== 'play' || this.deathT > 0) return;
     const b = this.body;
     // spikes / acid / foam in the tiles the body touches
-    const x0 = Math.floor(b.x - b.halfW - 0.06), x1 = Math.floor(b.x + b.halfW + 0.06);
-    const y0 = Math.floor(b.y - b.halfH - 0.02), y1 = Math.floor(b.y + b.halfH + 0.06);
+    // NOTE: a body resting on a tile never overlaps it, so probe only the cells the
+    // box can really touch (a widening of ±6cm was poking into the floor tile below).
+    const x0 = Math.floor(b.x - b.halfW + 1e-6), x1 = Math.floor(b.x + b.halfW - 1e-6);
+    const y0 = Math.floor(b.y - b.halfH + 1e-6), y1 = Math.floor(b.y + b.halfH - 1e-6);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         const ch = this.world.charAt(tx, ty);
         if (ch === T.SPIKE || ch === T.SPIKE_DOWN || ch === T.ACID || ch === T.FOAM || ch === T.HAZARD) {
-          // only die if actually overlapping the tile, spikes are less forgiving
-          const ox = b.x + b.halfW > tx + 0.12 && b.x - b.halfW < tx + 0.88;
-          const oy = b.y + b.halfH > ty + 0.12 && b.y - b.halfH < ty + 0.88;
-          if (ox && oy) {
-            if (ch === T.SPIKE || ch === T.SPIKE_DOWN) audio.spike();
+          // Spikes are not solid: the body can overlap the cell while still
+          // standing on the lip of the strip. So they follow the platformer rule --
+          // they only bite when the body is *over* the spike column and not rising
+          // out of a jump. Any jump started on the ground before the strip clears
+          // it; falling onto it always kills. Liquids fill the whole cell.
+          const spike = ch === T.SPIKE || ch === T.SPIKE_DOWN;
+          let lethal;
+          if (spike) {
+            const overColumn = b.x > tx + 0.12 && b.x < tx + 0.88;
+            const rising = b.vy > 0.6;
+            lethal = overColumn && !rising && b.y - b.halfH < ty + 0.94;
+          } else {
+            const penX = Math.min(b.x + b.halfW, tx + 1) - Math.max(b.x - b.halfW, tx);
+            const penY = Math.min(b.y + b.halfH, ty + 1) - Math.max(b.y - b.halfH, ty);
+            lethal = penX > 0.1 && penY > 0.08;
+          }
+          if (lethal) {
+            if (spike) audio.spike();
             this.die('hazard');
             return;
           }

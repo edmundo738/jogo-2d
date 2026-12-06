@@ -27,7 +27,7 @@ export const PHYS = {
 };
 
 export const IK = {
-  hipHeight: 0.16,      // body centre above ground when standing
+  hipHeight: 0.24,      // body centre above ground when standing
   reach: 1.5,           // max leg reach
   restRadius: 0.56,     // comfortable elbow distance from hip
   stepThreshold: 0.2,   // how far a foot can drift before it re-plants
