@@ -1,0 +1,22 @@
+{
+  "name": "aranha-9",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "ARANHA-9 — puzzle platformer 2.5D com IK de aranha",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/run.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "@resvg/resvg-js": "^2.6.2",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.1"
+  }
+}
