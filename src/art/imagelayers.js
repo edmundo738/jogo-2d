@@ -120,6 +120,27 @@ export function depthHaze(canvas, color, strength = 0.35) {
   return canvas;
 }
 
+/** escurece as colunas das pontas do bloco: dá volume em vez de corte reto */
+function edgeShade(canvas, px = 3, k = 0.62) {
+  const g = canvas.getContext('2d');
+  const d = g.getImageData(0, 0, canvas.width, canvas.height);
+  const a = d.data;
+  const w = canvas.width;
+  for (let y = 0; y < canvas.height; y++) {
+    for (let i = 0; i < px; i++) {
+      const f = k + (1 - k) * (i / Math.max(1, px)); // 0.62, 0.74, 0.87...
+      for (const x of [i, w - 1 - i]) {
+        const p = (y * w + x) * 4;
+        a[p] *= f;
+        a[p + 1] *= f;
+        a[p + 2] *= f;
+      }
+    }
+  }
+  g.putImageData(d, 0, 0);
+  return canvas;
+}
+
 /** esmaece as bordas horizontais (alpha) para as placas emendarem sem corte reto */
 function featherEdges(canvas, px) {
   const g = canvas.getContext('2d');
@@ -208,26 +229,17 @@ export class Imagery {
     const g = c.getContext('2d');
     g.imageSmoothingEnabled = false;
     g.drawImage(src, 0, 0);
-    if (key === 'terrain' && biome) {
-      // terreno acompanha a paleta do bioma (musgo/rocha), sem perder o detalhe
-      recolorCanvas(c, {
-        hue: biome.art ? biome.art.hue : 0,
-        sat: 0.94,
-        light: 0.92,
-        contrast: 1.06,
-        haze: { color: hexToRgbArr((biome.terrain && biome.terrain.body) || biome.atmos.color), amount: 0.12 },
-      });
-    } else {
-      const grade = styleFor(key, biome);
-      if (key !== 'rough') recolorCanvas(c, grade);
-    }
-    // camadas usadas como "moldura" deslizante: suaviza as bordas para não cortar troncos
-    if (key === 'near' || key === 'fore') featherEdges(c, Math.round(c.width * 0.085));
+    if (biome && key !== 'rough') gradeCanvas(c, biome, gradesFor(key, biome));
     this.tinted.set(cacheKey, c);
     return c;
   }
 
-  /** sprite do terreno: topo musgoso + miolo de rocha + base, em canvas w×h px */
+  /**
+   * Sprite do terreno montado em 3 faixas da tira original:
+   *   topo  = musgo (linhas 0–18, 1:1)
+   *   corpo = só rocha limpa (linhas 26–46, repetida)
+   *   base  = rocha profunda (linhas 52–72) — nunca repete o musgo nem as raízes
+   */
   terrainCanvas(wPx, hPx, seed = 0, biome = null) {
     const src = (biome && this.layer('terrain', biome)) || this.raw.get('terrain');
     if (!src) return null;
@@ -238,35 +250,33 @@ export class Imagery {
     c.height = h;
     const g = c.getContext('2d');
     g.imageSmoothingEnabled = false;
-    const topH = 15;
-    const botH = Math.min(11, Math.max(6, Math.round(src.height * 0.13)));
-    const bodyTop = topH;
-    const bodyBot = src.height - botH;
-    const bodyH = bodyBot - bodyTop;
-    // deslocamento horizontal para variar entre plataformas
+    const S = src.height / 85; // tira original tem 85 linhas
+    const TOP = Math.max(6, Math.round(18 * S));
+    const ROCK0 = Math.round(26 * S);
+    const ROCK1 = Math.round(46 * S);
+    const DEEP0 = Math.round(52 * S);
+    const DEEP1 = Math.round(72 * S);
+    const rockH = Math.max(1, ROCK1 - ROCK0);
+    const deepH = Math.max(1, DEEP1 - DEEP0);
     const off = Math.abs(Math.round(seed)) % Math.max(1, src.width);
-    const drawTiled = (sy, sh, dy, dh) => {
+    const rowRun = (sy, dy) => {
       for (let x = 0; x < w; x += 1) {
-        const sx = (off + x) % src.width;
-        g.drawImage(src, sx, sy, 1, sh, x, dy, 1, dh);
+        g.drawImage(src, (off + x) % src.width, sy, 1, 1, x, dy, 1, 1);
       }
     };
-    if (h <= 22) {
-      // plataforma fina: só a faixa superior (musgo + pedra)
-      drawTiled(0, Math.min(src.height, 24), 0, h);
-    } else {
-      drawTiled(0, topH, 0, topH);
-      const midH = h - topH - botH;
-      for (let y = 0; y < midH; y += 1) {
-        const sy = bodyTop + (y % bodyH);
-        for (let x = 0; x < w; x += 1) {
-          const sx = (off + x) % src.width;
-          g.drawImage(src, sx, sy, 1, 1, x, topH + y, 1, 1);
-        }
-      }
-      drawTiled(bodyBot, botH, h - botH, botH);
+    if (h <= Math.round(26 * S)) {
+      // plataforma fina: musgo + uma lasca de rocha, direto da tira
+      for (let y = 0; y < h; y++) rowRun(Math.min(src.height - 1, y), y);
+      return edgeShade(c, 3, 0.66);
     }
-    return c;
+    // topo (musgo com 1:1 de pixels)
+    for (let y = 0; y < TOP; y++) rowRun(Math.min(src.height - 1, y), y);
+    // base profunda: só as últimas linhas escuras
+    const deepPx = Math.min(Math.round(h * 0.22), Math.round(deepH * 1.6));
+    const bodyEnd = h - deepPx;
+    for (let y = TOP; y < bodyEnd; y++) rowRun(ROCK0 + ((y - TOP) % rockH), y);
+    for (let y = bodyEnd; y < h; y++) rowRun(DEEP0 + ((y - bodyEnd) % deepH), y);
+    return edgeShade(c, 3, 0.66);
   }
 
   texture(canvas, { wrapX = false, mirrored = false } = {}) {
@@ -283,22 +293,84 @@ export class Imagery {
   }
 }
 
-/** grade de cor por camada e bioma — é aqui que as camadas "mudam de cor" */
-function styleFor(key, biome) {
-  if (!biome) return {};
-  const haze = hexToRgbArr(biome.atmos.color);
-  // deslocamento de matiz por bioma (0 = arte original, crepúsculo roxo/rosa)
-  const hueShift = biome.art && biome.art.hue !== undefined ? biome.art.hue : 0;
-  const byDepth = {
-    sky: { sat: 1, light: 1, haze: { color: haze, amount: 0 } },
-    far: { sat: 0.92, light: 1.02, haze: { color: haze, amount: 0.16 } },
-    mid: { sat: 0.98, light: 0.96, haze: { color: haze, amount: 0.1 } },
-    forest: { sat: 1.02, light: 0.92, haze: { color: haze, amount: 0.05 } },
-    near: { sat: 1.05, light: 0.86, haze: { color: haze, amount: 0 } },
-    fore: { sat: 1.05, light: 0.72, haze: { color: haze, amount: 0 } },
+/**
+ * Grade único de cor/luz para TODA a arte (camadas + terreno + props).
+ * A cena é crepúsculo: sombras puxam para o violeta da atmosfera, as luzes
+ * para o calor do sol. Assim nada fica "de dia" no meio de uma cena noturna.
+ */
+function gradeCanvas(canvas, biome, p) {
+  const g = canvas.getContext('2d');
+  const d = g.getImageData(0, 0, canvas.width, canvas.height);
+  const a = d.data;
+  const shadow = hexToRgbArr(p.shadow || shadeHex(biome.atmos.color, 0.55));
+  const hi = hexToRgbArr(p.hi || biome.accent || '#ffc46b');
+  const sat = p.sat ?? 1;
+  const exposure = p.exposure ?? 1;
+  const shadowAmt = p.shadowAmt ?? 0.34;
+  const hiAmt = p.hiAmt ?? 0.16;
+  const contrast = p.contrast ?? 1;
+  const hue = p.hue || 0;
+  const cache = new Map();
+  const smooth = (e0, e1, x) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
   };
-  const base = byDepth[key] || {};
-  return { hue: hueShift, contrast: 1.05, ...base };
+  for (let i = 0; i < a.length; i += 4) {
+    if (a[i + 3] === 0) continue;
+    const key = ((a[i] >> 2) << 12) | ((a[i + 1] >> 2) << 6) | (a[i + 2] >> 2);
+    let c = cache.get(key);
+    if (!c) {
+      let [h, s, l] = rgbToHsl(a[i], a[i + 1], a[i + 2]);
+      l = Math.min(1, Math.max(0, (l - 0.5) * contrast + 0.5));
+      const [r0, g0, b0] = hslToRgb(h + hue, Math.min(1, s * sat), l);
+      const lum = (0.299 * r0 + 0.587 * g0 + 0.114 * b0) / 255;
+      const kSh = (1 - smooth(0.06, 0.52, lum)) * shadowAmt;
+      const kHi = smooth(0.52, 0.96, lum) * hiAmt;
+      let r = r0 * (1 - kSh) + shadow[0] * kSh;
+      let gg = g0 * (1 - kSh) + shadow[1] * kSh;
+      let b = b0 * (1 - kSh) + shadow[2] * kSh;
+      r = r * (1 - kHi) + hi[0] * kHi;
+      gg = gg * (1 - kHi) + hi[1] * kHi;
+      b = b * (1 - kHi) + hi[2] * kHi;
+      c = [Math.min(255, r * exposure), Math.min(255, gg * exposure), Math.min(255, b * exposure)];
+      cache.set(key, c);
+    }
+    a[i] = c[0];
+    a[i + 1] = c[1];
+    a[i + 2] = c[2];
+  }
+  g.putImageData(d, 0, 0);
+  return canvas;
+}
+
+function shadeHex(hex, k) {
+  const [r, g, b] = hexToRgbArr(hex);
+  const f = (v) => Math.round(v * k).toString(16).padStart(2, '0');
+  return `#${f(r)}${f(g)}${f(b)}`;
+}
+
+/** parâmetros por camada: fundo mais lavado, frente mais escura e contrastada */
+function gradesFor(key, biome) {
+  const hue = biome.art ? biome.art.hue : 0;
+  const base = { hue, contrast: 1.04 };
+  switch (key) {
+    case 'sky':
+      return { ...base, sat: 1.0, exposure: 1.0, shadowAmt: 0.14, hiAmt: 0.1 };
+    case 'far':
+      return { ...base, sat: 0.66, exposure: 0.97, shadowAmt: 0.3, hiAmt: 0.14, contrast: 0.96 };
+    case 'mid':
+      return { ...base, sat: 0.78, exposure: 0.94, shadowAmt: 0.34, hiAmt: 0.14 };
+    case 'forest':
+      return { ...base, sat: 0.86, exposure: 0.9, shadowAmt: 0.38, hiAmt: 0.12 };
+    case 'near':
+      return { ...base, sat: 0.92, exposure: 0.84, shadowAmt: 0.42, hiAmt: 0.1, contrast: 1.08 };
+    case 'fore':
+      return { ...base, sat: 0.9, exposure: 0.74, shadowAmt: 0.46, hiAmt: 0.08, contrast: 1.1 };
+    case 'terrain':
+      return { ...base, sat: 0.74, exposure: 0.9, shadowAmt: 0.4, hiAmt: 0.18, contrast: 1.06 };
+    default:
+      return base;
+  }
 }
 
 // instância compartilhada (o Stage e a bola usam a mesma coleção de assets)
