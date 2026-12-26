@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#120a1c" />
+    <title>BOUNCE — A Bola Vermelha</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage"></canvas>
+
+      <!-- camadas de pós-processamento falsas (baratas e cinematográficas) -->
+      <div class="fx-layer fx-grade" aria-hidden="true"></div>
+      <div class="fx-layer fx-vignette" aria-hidden="true"></div>
+      <div class="fx-layer fx-grain" aria-hidden="true"></div>
+      <div class="fx-layer fx-scan" aria-hidden="true"></div>
+      <div class="fx-layer fx-flash" id="fx-flash" aria-hidden="true"></div>
+      <div class="fx-layer fx-hurt" id="fx-hurt" aria-hidden="true"></div>
+      <div class="cine-bar cine-top" aria-hidden="true"></div>
+      <div class="cine-bar cine-bottom" aria-hidden="true"></div>
+
+      <div id="ui"></div>
+      <div id="boot">
+        <div class="boot-mark">BOUNCE</div>
+        <div class="boot-sub" id="boot-sub">acordando a bola vermelha…</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
