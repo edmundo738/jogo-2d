@@ -142,11 +142,25 @@ function hexToRgbArr(hex) {
 }
 
 // ---------- carregamento ----------
-function loadImage(url) {
+function loadImage(url, timeout = 4000) {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`falhou ao carregar ${url}`));
+    let done = false;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      fn(v);
+    };
+    // nunca deixa o boot travado por causa de um asset
+    const timer = setTimeout(() => finish(reject, new Error(`tempo esgotado: ${url}`)), timeout);
+    img.onload = () => {
+      clearTimeout(timer);
+      finish(resolve, img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      finish(reject, new Error(`falhou ao carregar ${url}`));
+    };
     img.src = url;
   });
 }
@@ -172,6 +186,7 @@ export class Imagery {
   async load() {
     const keys = Object.keys(URLS);
     const imgs = await Promise.all(keys.map((k) => loadImage(URLS[k]).catch(() => null)));
+    // (cada imagem tem timeout próprio; se nada carregar, o Stage cai na arte procedural)
     keys.forEach((k, i) => {
       if (imgs[i]) this.raw.set(k, toCanvas(imgs[i]));
     });
