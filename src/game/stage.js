@@ -197,18 +197,18 @@ export class Stage {
       {
         key: 'near',
         img: 'near',
-        depth: 0.9,
+        depth: 1.16,
         ppu: 13.4,
-        front: true,
-        opacity: 0.95,
+        props: true,
         build: (p, W, H, rng) => buildNearProps(pal, W, H, rng),
       },
       {
         key: 'fore',
         img: 'fore',
-        depth: 0.68,
+        depth: 0.7,
         ppu: 21,
         front: true,
+        props: true,
         build: (p, W, H, rng) => buildForeground(pal, W, H, rng),
       },
     ];
@@ -274,7 +274,6 @@ export class Stage {
         depthWrite: true,
         depthTest: true,
         toneMapped: false,
-        opacity: spec.opacity ?? 1,
         side: spec.props ? THREE.DoubleSide : THREE.FrontSide,
       });
       const geo = new THREE.PlaneGeometry(planeW, planeH, 1, 1);
@@ -300,7 +299,7 @@ export class Stage {
         planeW,
         planeH,
         repeatX,
-        period: planeW * (spec.key === 'fore' ? 1.02 : 1.04),
+        period: planeW * (spec.key === 'fore' ? 1.22 : 2.2),
         z,
         factor: 1 / d,
       });

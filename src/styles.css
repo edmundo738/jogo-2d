@@ -63,7 +63,7 @@ html, body {
 }
 
 .fx-vignette {
-  background: radial-gradient(118% 100% at 50% 46%, transparent 46%, rgba(6, 2, 12, 0.42) 100%);
+  background: radial-gradient(115% 95% at 50% 48%, transparent 42%, rgba(6, 2, 12, 0.55) 100%);
 }
 
 .fx-grain {
