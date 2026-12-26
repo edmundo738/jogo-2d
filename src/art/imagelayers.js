@@ -120,6 +120,50 @@ export function depthHaze(canvas, color, strength = 0.35) {
   return canvas;
 }
 
+/** escurece o corpo do bloco de cima para baixo (luz vem do alto) */
+function bodyShade(canvas, topPx, shadow, amount = 0.5) {
+  const g = canvas.getContext('2d');
+  const d = g.getImageData(0, 0, canvas.width, canvas.height);
+  const a = d.data;
+  const h = canvas.height;
+  const span = Math.max(1, h - topPx);
+  for (let y = topPx; y < h; y++) {
+    const t = Math.min(1, (y - topPx) / span);
+    const k = Math.pow(t, 1.35) * amount;
+    if (k <= 0.002) continue;
+    for (let x = 0; x < canvas.width; x++) {
+      const p = (y * canvas.width + x) * 4;
+      if (a[p + 3] === 0) continue;
+      a[p] = a[p] * (1 - k) + shadow[0] * k;
+      a[p + 1] = a[p + 1] * (1 - k) + shadow[1] * k;
+      a[p + 2] = a[p + 2] * (1 - k) + shadow[2] * k;
+    }
+  }
+  g.putImageData(d, 0, 0);
+  return canvas;
+}
+
+/** escurece as colunas das pontas do bloco: dá volume em vez de corte reto */
+function edgeShade(canvas, px = 3, k = 0.66) {
+  const g = canvas.getContext('2d');
+  const d = g.getImageData(0, 0, canvas.width, canvas.height);
+  const a = d.data;
+  const w = canvas.width;
+  for (let y = 0; y < canvas.height; y++) {
+    for (let i = 0; i < px; i++) {
+      const f = k + (1 - k) * (i / Math.max(1, px));
+      for (const x of [i, w - 1 - i]) {
+        const p = (y * w + x) * 4;
+        a[p] *= f;
+        a[p + 1] *= f;
+        a[p + 2] *= f;
+      }
+    }
+  }
+  g.putImageData(d, 0, 0);
+  return canvas;
+}
+
 /** esmaece as bordas horizontais (alpha) para as placas emendarem sem corte reto */
 function featherEdges(canvas, px) {
   const g = canvas.getContext('2d');
@@ -212,10 +256,10 @@ export class Imagery {
       // terreno acompanha a paleta do bioma (musgo/rocha), sem perder o detalhe
       recolorCanvas(c, {
         hue: biome.art ? biome.art.hue : 0,
-        sat: 0.94,
-        light: 0.92,
-        contrast: 1.06,
-        haze: { color: hexToRgbArr((biome.terrain && biome.terrain.body) || biome.atmos.color), amount: 0.12 },
+        sat: 0.9,
+        light: 0.88,
+        contrast: 1.05,
+        haze: { color: hexToRgbArr(biome.accent || biome.atmos.color), amount: 0.1 },
       });
     } else {
       const grade = styleFor(key, biome);
@@ -227,7 +271,13 @@ export class Imagery {
     return c;
   }
 
-  /** sprite do terreno: topo musgoso + miolo de rocha + base, em canvas w×h px */
+  /**
+   * Bloco de terreno montado com 3 faixas da tira original:
+   *   topo  = musgo (0–18)              1:1, nunca repete
+   *   miolo = rocha limpa (30–52)       repetida (sem musgo, sem raiz)
+   *   base  = raízes penduradas (72–84) desenhada UMA vez, embaixo
+   * Variação por plataforma: deslocamento horizontal + espelhamento.
+   */
   terrainCanvas(wPx, hPx, seed = 0, biome = null) {
     const src = (biome && this.layer('terrain', biome)) || this.raw.get('terrain');
     if (!src) return null;
@@ -238,35 +288,38 @@ export class Imagery {
     c.height = h;
     const g = c.getContext('2d');
     g.imageSmoothingEnabled = false;
-    const topH = 15;
-    const botH = Math.min(11, Math.max(6, Math.round(src.height * 0.13)));
-    const bodyTop = topH;
-    const bodyBot = src.height - botH;
-    const bodyH = bodyBot - bodyTop;
-    // deslocamento horizontal para variar entre plataformas
-    const off = Math.abs(Math.round(seed)) % Math.max(1, src.width);
-    const drawTiled = (sy, sh, dy, dh) => {
+    const flip = Math.abs(Math.round(seed)) % 3 === 0;
+    if (flip) {
+      g.translate(w, 0);
+      g.scale(-1, 1);
+    }
+    const S = src.height / 85;
+    const TOP = Math.round(18 * S);
+    const ROCK0 = Math.round(30 * S);
+    const ROCK1 = Math.round(52 * S);
+    const ROOT0 = Math.round(72 * S);
+    const rockH = Math.max(1, ROCK1 - ROCK0);
+    const rootH = Math.max(1, src.height - ROOT0);
+    const off = Math.abs(Math.round(seed * 37)) % Math.max(1, src.width);
+    const col = (sy, dy) => {
       for (let x = 0; x < w; x += 1) {
-        const sx = (off + x) % src.width;
-        g.drawImage(src, sx, sy, 1, sh, x, dy, 1, dh);
+        g.drawImage(src, (off + x) % src.width, sy, 1, 1, x, dy, 1, 1);
       }
     };
-    if (h <= 22) {
-      // plataforma fina: só a faixa superior (musgo + pedra)
-      drawTiled(0, Math.min(src.height, 24), 0, h);
+    if (h <= Math.round(28 * S)) {
+      // fina: musgo + lasca de pedra, direto da tira
+      for (let y = 0; y < h; y++) col(Math.min(src.height - 1, y), y);
     } else {
-      drawTiled(0, topH, 0, topH);
-      const midH = h - topH - botH;
-      for (let y = 0; y < midH; y += 1) {
-        const sy = bodyTop + (y % bodyH);
-        for (let x = 0; x < w; x += 1) {
-          const sx = (off + x) % src.width;
-          g.drawImage(src, sx, sy, 1, 1, x, topH + y, 1, 1);
-        }
-      }
-      drawTiled(bodyBot, botH, h - botH, botH);
+      for (let y = 0; y < TOP; y++) col(Math.min(src.height - 1, y), y);
+      // raízes penduradas 1:1 (mantém o alfa: elas ficam soltas sob a pedra)
+      const rootPx = Math.min(rootH, Math.round(h * 0.42));
+      const bodyEnd = h - rootPx;
+      for (let y = TOP; y < bodyEnd; y++) col(ROCK0 + ((y - TOP) % rockH), y);
+      for (let y = bodyEnd; y < h; y++) col(src.height - rootPx + (y - bodyEnd), y);
     }
-    return c;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (biome) bodyShade(c, TOP, hexToRgbArr(biome.atmos.color), 0.5);
+    return edgeShade(c, 3, 0.6);
   }
 
   texture(canvas, { wrapX = false, mirrored = false } = {}) {
