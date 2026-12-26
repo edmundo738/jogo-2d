@@ -145,6 +145,7 @@ export class Stage {
         depth: 6.2,
         ppu: 3.4,
         drift: 0.0022,
+        swayY: 0.006,
         opacity: 1,
         build: (p, W, H, rng) => buildSky(pal, W, H, rng),
       },
@@ -154,6 +155,7 @@ export class Stage {
         depth: 4.1,
         ppu: 4.6,
         drift: 0.0011,
+        swayY: 0.004,
         tint: 0.12,
         build: (p, W, H, rng) =>
           buildRidge(pal, W, H, rng, {
@@ -174,6 +176,7 @@ export class Stage {
         depth: 2.6,
         ppu: 6.6,
         drift: 0.0007,
+        swayY: 0.0025,
         build: (p, W, H, rng) =>
           buildRidge(pal, W, H, rng, {
             baseY: H * 0.68,
@@ -200,6 +203,8 @@ export class Stage {
         depth: 1.16,
         ppu: 13.4,
         props: true,
+        zoom: 1.3,
+        drift: 0.0009,
         build: (p, W, H, rng) => buildNearProps(pal, W, H, rng),
       },
       {
@@ -209,6 +214,8 @@ export class Stage {
         ppu: 21,
         front: true,
         props: true,
+        zoom: 1.5,
+        drift: 0.0012,
         build: (p, W, H, rng) => buildForeground(pal, W, H, rng),
       },
     ];
@@ -246,15 +253,18 @@ export class Stage {
       let repeatX = 1;
       const img = this.assetsReady && spec.img ? this.imagery.layer(spec.img, biome) : null;
 
+      const zoom = spec.zoom || 1;
       if (img) {
         // imagem gerada: mantém a proporção do pixel (sem esticar) e repete na horizontal
         const ar = img.width / img.height;
-        planeH = Math.max(visH * 1.06, spec.key === 'sky' ? visW / ar : 0);
+        planeH = Math.max(visH * 1.06 * zoom, spec.key === 'sky' ? visW / ar : 0);
         planeW = planeH * ar;
         repeatX = spec.props ? 1 : Math.max(1, Math.ceil((visW * (spec.front ? 2.6 : 1.9)) / planeW));
         planeW *= repeatX;
         canvas = img;
       } else {
+        planeH *= zoom;
+        planeW *= zoom;
         let ppu = spec.ppu;
         // limita o tamanho das texturas para não estourar memória
         const maxPx = spec.front ? 1600 : 2048;
@@ -292,6 +302,7 @@ export class Stage {
       }
       this.layers.push({
         ...spec,
+        phase: this.layers.length * 1.7,
         mesh: meshes[0],
         meshes,
         tex,
@@ -358,7 +369,8 @@ export class Stage {
       l.mesh.position.y = cam.y;
       const drift = (l.drift || 0) * this.time * 0.35;
       l.tex.offset.x = (cam.x * f * (l.repeatX || 1)) / l.planeW + drift;
-      l.tex.offset.y = (cam.y * f) / l.planeH;
+      const sway = l.swayY ? Math.sin(this.time * 0.07 + (l.phase || 0)) * l.swayY : 0;
+      l.tex.offset.y = (cam.y * f) / l.planeH + sway;
     }
     for (const s of this.lightShafts) {
       s.mesh.position.x = cam.x * (1 / s.d) + s.x + Math.sin(this.time * 0.18 + s.x) * s.sway * 3;
