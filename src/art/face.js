@@ -23,9 +23,14 @@ const SCLERA = '#FFFDF8';
 const IRIS = '#2f6ad0';
 const IRIS_DARK = '#16307a';
 const PUPIL = '#0d1024';
-const LEFT_X = 148;
-const RIGHT_X = 364;
+const LEFT_X = 156;
+const RIGHT_X = 356;
 const EYE_Y = 132;
+// Olhos maiores: tudo do par de olhos (formas, sobrancelhas, marcas) é desenhado
+// dentro de um zoom em torno da linha dos olhos. Sem isso a cara vira "pontinho"
+// na bola de 6% da altura do ecrã.
+const EYE_ZOOM = 1.24;
+const EYE_STRETCH = 1.12; // olho mais alto (vertical tem espaço; horizontal esbarra na borda)
 const MOUTH_Y = 240;
 
 export const FACE_DEFAULTS = {
@@ -100,6 +105,13 @@ function ellipsePath(g, cx, cy, rx, ry, rot = 0) {
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+/** aplica o zoom dos olhos em torno da linha dos olhos (centro horizontal do rosto) */
+function zoomEyes(g, k = EYE_ZOOM) {
+  g.translate(FACE_W / 2, EYE_Y);
+  g.scale(k, k);
+  g.translate(-FACE_W / 2, -EYE_Y);
+}
+
 /* ---------------------------------- pintor ---------------------------------- */
 
 export class FacePainter {
@@ -111,7 +123,7 @@ export class FacePainter {
     this.lastKey = '';
     this.withMouth = opts.withMouth !== false;
     this.broken = false;
-    this.mouthScale = opts.mouthScale ?? 0.8;
+    this.mouthScale = opts.mouthScale ?? 0.95;
     this.draw({ ...FACE_DEFAULTS });
   }
 
@@ -158,6 +170,13 @@ export class FacePainter {
   /* ------------------------------- camadas ------------------------------- */
 
   drawEyePair(g, s, eyeY, squashShift) {
+    g.save();
+    zoomEyes(g);
+    this._drawEyePair(g, s, eyeY);
+    g.restore();
+  }
+
+  _drawEyePair(g, s, eyeY) {
     const mood = s.mood;
     const leftX = LEFT_X;
     const rightX = RIGHT_X;
@@ -171,12 +190,12 @@ export class FacePainter {
         g.lineWidth = 13;
         g.lineCap = 'round';
         g.beginPath();
-        g.moveTo(cx - 68, eyeY + 10);
-        quad(g, cx - 68, eyeY + 10, cx, eyeY - 18, cx + 68, eyeY + 10);
+        g.moveTo(cx - 78, eyeY + 12);
+        quad(g, cx - 78, eyeY + 12, cx, eyeY - 22, cx + 78, eyeY + 12);
         g.stroke();
         g.restore();
       }
-      this.drawBrows(g, s.browAngle, s.browLift, leftX, rightX, eyeY - 96);
+      this.drawBrows(g, s.browAngle, s.browLift, leftX, rightX, eyeY - 88);
       return;
     }
 
@@ -187,21 +206,25 @@ export class FacePainter {
       g.lineCap = 'round';
       g.lineJoin = 'round';
       // olho fechado = mesmo arco da piscada, 4 px mais baixo e com cílios
-      g.lineWidth = 15;
+      g.lineWidth = 20;
       g.beginPath();
-      g.moveTo(rightX - 70, eyeY + 16);
-      quad(g, rightX - 70, eyeY + 16, rightX, eyeY - 16, rightX + 70, eyeY + 16);
+      g.moveTo(rightX - 84, eyeY + 22);
+      quad(g, rightX - 84, eyeY + 22, rightX - 2, eyeY - 40, rightX + 78, eyeY + 2);
       g.stroke();
-      g.lineWidth = 9;
-      for (const dx of [-34, 34]) {
+      // cílio só na ponta de fora: é o que faz ler "piscadinha" e não "sobrancelha"
+      g.lineWidth = 13;
+      for (const [ax, ay, bx, by] of [
+        [78, 2, 98, -18],
+        [70, 12, 92, 18],
+      ]) {
         g.beginPath();
-        g.moveTo(rightX + dx, eyeY + 4);
-        g.lineTo(rightX + dx * 1.5, eyeY - 20);
+        g.moveTo(rightX + ax, eyeY + ay);
+        g.lineTo(rightX + bx, eyeY + by);
         g.stroke();
       }
       g.restore();
       this.drawClippedEye(g, leftX, eyeY, 74, 64, 0.2, 0.06, s.pupilX * 10, s.pupilY * 8, 0.95, 0.1, true);
-      this.drawBrows(g, -0.12, -6, leftX, rightX, eyeY - 96);
+      this.drawBrows(g, -0.12, -6, leftX, rightX, eyeY - 88);
       return;
     }
 
@@ -209,18 +232,18 @@ export class FacePainter {
     if (mood === 'dead') {
       g.save();
       g.strokeStyle = INK;
-      g.lineWidth = 13;
+      g.lineWidth = 17;
       g.lineCap = 'round';
       for (const cx of [leftX, rightX]) {
         g.beginPath();
-        g.moveTo(cx - 40, eyeY - 34);
-        g.lineTo(cx + 40, eyeY + 34);
-        g.moveTo(cx + 40, eyeY - 34);
-        g.lineTo(cx - 40, eyeY + 34);
+        g.moveTo(cx - 46, eyeY - 42);
+        g.lineTo(cx + 46, eyeY + 42);
+        g.moveTo(cx + 46, eyeY - 42);
+        g.lineTo(cx - 46, eyeY + 42);
         g.stroke();
       }
       g.restore();
-      this.drawBrows(g, 0.16, 8, leftX, rightX, eyeY - 96);
+      this.drawBrows(g, 0.16, 8, leftX, rightX, eyeY - 88);
       return;
     }
 
@@ -228,21 +251,21 @@ export class FacePainter {
     if (mood === 'hurt') {
       g.save();
       g.strokeStyle = INK;
-      g.lineWidth = 15;
+      g.lineWidth = 19;
       g.lineCap = 'round';
       g.lineJoin = 'round';
       g.beginPath();
-      g.moveTo(leftX - 58, eyeY - 36);
-      g.lineTo(leftX + 46, eyeY + 2);
-      g.lineTo(leftX - 58, eyeY + 38);
+      g.moveTo(leftX - 64, eyeY - 44);
+      g.lineTo(leftX + 54, eyeY + 2);
+      g.lineTo(leftX - 64, eyeY + 44);
       g.stroke();
       g.beginPath();
-      g.moveTo(rightX + 58, eyeY - 36);
-      g.lineTo(rightX - 46, eyeY + 2);
-      g.lineTo(rightX + 58, eyeY + 38);
+      g.moveTo(rightX + 64, eyeY - 44);
+      g.lineTo(rightX - 54, eyeY + 2);
+      g.lineTo(rightX + 64, eyeY + 44);
       g.stroke();
       g.restore();
-      this.drawBrows(g, -0.34, 14, leftX, rightX, eyeY - 88);
+      this.drawBrows(g, -0.34, 14, leftX, rightX, eyeY - 82);
       return;
     }
 
@@ -252,14 +275,14 @@ export class FacePainter {
         g.save();
         g.fillStyle = SCLERA;
         g.strokeStyle = INK;
-        g.lineWidth = 10;
+        g.lineWidth = 13;
         ellipsePath(g, cx, eyeY, 74, 74);
         g.fill();
         g.stroke();
         g.translate(cx, eyeY);
         g.rotate(s.time * 7 * (i === 0 ? 1 : -1));
         g.strokeStyle = INK;
-        g.lineWidth = 8.5;
+        g.lineWidth = 11;
         g.lineCap = 'round';
         g.beginPath();
         for (let a = 0; a < Math.PI * 4.2; a += 0.2) {
@@ -272,7 +295,7 @@ export class FacePainter {
         g.stroke();
         g.restore();
       }
-      this.drawBrows(g, -0.06, 4, leftX, rightX, eyeY - 96);
+      this.drawBrows(g, -0.06, 4, leftX, rightX, eyeY - 88);
       return;
     }
 
@@ -284,7 +307,7 @@ export class FacePainter {
         this.drawClippedEye(g, cx, eyeY, 76, 70 * sc, 0.34, 0.04, s.pupilX * 14, s.pupilY * 10, 0.82, i === 0 ? 0.36 : -0.36, true);
       }
       this.drawActionAccents(g, 'effort', leftX, rightX, eyeY);
-      this.drawBrows(g, -0.44, 22, leftX, rightX, eyeY - 96);
+      this.drawBrows(g, -0.4, 8, leftX, rightX, eyeY - 88);
       return;
     }
 
@@ -302,7 +325,7 @@ export class FacePainter {
 
     if (mood === 'laugh' || mood === 'happy' || mood === 'grin') {
       rx = 76;
-      ry = 80 * scaleY;
+      ry = 74 * scaleY;
       topClip = 0;
       botClip = 0.2;
       pupilScale = 1.08;
@@ -310,7 +333,7 @@ export class FacePainter {
       jy = s.pupilY * 10;
     } else if (mood === 'smug') {
       rx = 74;
-      ry = 68 * scaleY;
+      ry = 64 * scaleY;
       topClip = 0.44;
       botClip = 0.02;
       slant = 0;
@@ -319,7 +342,7 @@ export class FacePainter {
       jy = 6;
     } else if (mood === 'shock') {
       rx = 80;
-      ry = 86 * scaleY;
+      ry = 80 * scaleY;
       topClip = 0;
       botClip = 0;
       pupilScale = 0.42;
@@ -327,7 +350,7 @@ export class FacePainter {
       showLowerCatch = false;
     } else if (mood === 'nervous') {
       rx = 80;
-      ry = 84 * scaleY;
+      ry = 78 * scaleY;
       topClip = 0.02;
       botClip = 0;
       pupilScale = 0.36;
@@ -347,7 +370,7 @@ export class FacePainter {
     this.drawClippedEye(g, rightX, eyeY, rx, ry, topClip, botClip, jx, jy, pupilScale, -slant, showLowerCatch);
 
     this.drawActionAccents(g, mood, leftX, rightX, eyeY);
-    this.drawBrows(g, s.browAngle, s.browLift, leftX, rightX, eyeY - 96);
+    this.drawBrows(g, s.browAngle, s.browLift, leftX, rightX, eyeY - 88);
   }
 
   drawActionAccents(g, mood, leftX, rightX, eyeY) {
@@ -385,8 +408,9 @@ export class FacePainter {
     g.closePath();
   }
 
-  drawClippedEye(g, cx, cy, rx, ry, topClip, botClip, px, py, pupilScale, slant, showLowerCatch) {
+  drawClippedEye(g, cx, cy, rx, ry0, topClip, botClip, px, py, pupilScale, slant, showLowerCatch) {
     g.save();
+    const ry = ry0 * EYE_STRETCH;
     const topY = cy - ry + topClip * ry * 2;
     const botY = cy + ry - botClip * ry * 2;
     const midY = (topY + botY) * 0.5;
@@ -399,8 +423,8 @@ export class FacePainter {
     g.save();
     g.clip();
 
-    const irisRx = 38 * pupilScale;
-    const irisRy = Math.min(44 * pupilScale, Math.max(24, (botY - topY) * 0.48));
+    const irisRx = 44 * pupilScale;
+    const irisRy = Math.min(46 * pupilScale, Math.max(26, (botY - topY) * 0.46));
     const ix = cx + px;
     const iy = clamp(cy + py, topY + irisRy * 0.35, botY - irisRy * 0.35);
 
@@ -425,12 +449,12 @@ export class FacePainter {
 
     this.traceEyeContour(g, cx, midY, rx, topY, botY, tiltOffset);
     g.strokeStyle = INK;
-    g.lineWidth = 10;
+    g.lineWidth = 13;
     g.lineJoin = 'round';
     g.stroke();
 
     // cílio grosso em cima + rabo na ponta externa
-    g.lineWidth = 14;
+    g.lineWidth = 19;
     g.lineCap = 'round';
     g.beginPath();
     g.moveTo(cx - rx - 4, midY - tiltOffset * 0.45);
@@ -440,7 +464,7 @@ export class FacePainter {
   }
 
   drawBrows(g, angle, yOff, leftX, rightX, baseY) {
-    const thickness = angle < -0.25 ? 16 : 13.5;
+    const thickness = angle < -0.25 ? 21 : 18;
     g.save();
     g.strokeStyle = INK;
     g.lineWidth = thickness;
@@ -557,6 +581,13 @@ export class FacePainter {
   }
 
   drawMarks(g, s, eyeY) {
+    g.save();
+    zoomEyes(g);
+    this._drawMarks(g, s, eyeY);
+    g.restore();
+  }
+
+  _drawMarks(g, s, eyeY) {
     if (s.tear > 0.05) {
       for (const [cx, dir] of [[LEFT_X - 62, -1], [RIGHT_X + 62, 1]]) {
         const x = cx + dir * 8;

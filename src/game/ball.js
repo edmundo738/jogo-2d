@@ -30,7 +30,7 @@ import { imagery } from '../art/imagelayers.js';
  * Um plano de 0.66 u num raio de 0.42 estourava a silhueta e "descolava" ao inclinar.
  */
 function eyePatchGeometry(radius, aspect = 1.6) {
-  const thetaLength = 0.86;                 // abertura vertical (rad)
+  const thetaLength = 0.98;                 // abertura vertical (rad)
   const phiLength = Math.min(2.0, thetaLength * aspect);
   return new THREE.SphereGeometry(
     radius * 1.004, 28, 18,
@@ -140,7 +140,7 @@ export class BallView {
       depthWrite: false,
       toneMapped: false,
     });
-    this.eyeMesh = new THREE.Mesh(eyePatchGeometry(radius, 1.6), this.eyeMat);
+    this.eyeMesh = new THREE.Mesh(eyePatchGeometry(radius, 1.7), this.eyeMat);
     this.eyeMesh.renderOrder = 20;
     this.group.add(this.eyeMesh);
     this.expression = 'normal';

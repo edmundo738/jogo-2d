@@ -7,8 +7,10 @@ projeto `Solve-Me-`** (estudo em `docs/ESTUDO-SOLVE-ME.md`).
 
 ![humores na bola](rosto-preview.png)
 
-> A imagem acima é o rosto real, pintado pelo nosso `src/art/face.js`, composto na bola a **110 px**
-> (linha de cima, tamanho de tela grande) e **56 px** (linha de baixo, tamanho real no celular).
+> A imagem acima é o rosto real, pintado pelo nosso `src/art/face.js` e **projetado no casquete
+> esférico** com os mesmos ângulos do `ball.js` (`theta 0.98`, `phi = theta * 1.7`) — ou seja, é o
+> que se vê no jogo, não uma colagem plana. Linha 1: **100 px** por bola (tela grande). Linha 2:
+> **46 px**, que é o tamanho real da bola num celular (0.84 u num view de 13.6 u).
 > Os 12 humores, na ordem: `calm focused determined happy grin smug hurt shock dizzy nervous wink dead`.
 
 ---
@@ -38,7 +40,29 @@ Diferenças conscientes:
 
 ---
 
-## 2. Arquitetura das camadas
+## 2. Olhos grandes (passada de legibilidade)
+
+A primeira versão do porte estava **geometricamente certa e ilegível**: no jogo a bola tem 0.84 u
+num view de 13.6 u = **~6 % da altura do ecrã (~46 px)**. Um traço de 10 px de textura virava
+meio pixel e o olho inteiro lia como "pontinho". A passada de correção:
+
+| O que | Antes | Agora | Porquê |
+|---|---|---|---|
+| tamanho do par de olhos | `rx 76`, separação ±108 | **`EYE_ZOOM 1.24`** (tudo em volta da linha dos olhos) | par passa a ocupar ~65 % do diâmetro da bola |
+| altura do olho | `ry 66` | **`EYE_STRETCH 1.12`** aplicado na hora de desenhar | sobra espaço vertical; o horizontal esbarra na borda do casquete |
+| íris | `38 × 44` | **`44 × 46`** (com mais esclera à volta) | a parte branca é o que "lê" a 46 px |
+| traços | cílio 14, contorno 10, sobrancelha 13.5 | **19 / 13 / 18–21** | traço de 1 px desaparece |
+| casquete | `theta 0.86`, `aspect 1.6` | **`theta 0.98`, `aspect 1.7`** | a cara cobre mais da frente da bola |
+| sobrancelha | `eyeY - 96` | **`eyeY - 88`** | não encosta no olho que cresceu |
+| boca | `mouthScale 0.8` | **`0.95`** | acompanha |
+
+Foram também acertadas as alturas de humor (`happy 80→74`, `shock 86→80`, `nervous 84→78`,
+`smug 68→64`) para o olho grande não colar na sobrancelha, e o `X` do morto e o `> <` da dor
+cresceram na mesma proporção.
+
+---
+
+## 3. Arquitetura das camadas
 
 ```
 corpo        art-src/bola-vermelha.png       esfera vermelha (PNG transparente)
@@ -70,7 +94,7 @@ Pontos de consistência que custaram caro e agora são regra:
 
 ---
 
-## 3. Humores e quando cada um aparece
+## 4. Humores e quando cada um aparece
 
 | Humor | Cara (parâmetros) | Disparado por |
 |---|---|---|
@@ -89,7 +113,7 @@ Pontos de consistência que custaram caro e agora são regra:
 
 ---
 
-## 4. O diretor de reações (`REACTIONS` em `player.js`)
+## 5. O diretor de reações (`REACTIONS` em `player.js`)
 
 ```js
 react(name) // evento → expressão, tempo e PRIORIDADE
@@ -121,7 +145,7 @@ Tabela atual (18 eventos):
 
 ---
 
-## 5. Juice aplicado no rosto
+## 6. Juice aplicado no rosto
 
 - **Piscar irregular** (1.6–4.8 s, 22 % de piscada dupla) + **piscada trancada** em humores de olho
   fechado (dor, tonto, morto, piscadinha).
@@ -134,7 +158,7 @@ Tabela atual (18 eventos):
 
 ---
 
-## 6. Verificação
+## 7. Verificação
 
 - `face.test.mjs` (23 checks): canvas 512×320, redesenho por chave (economia), pálpebra fechada pinta
   menos pixel que olho aberto, sobrancelha e humor mudam o desenho, **pintor sem asset** (não existe
