@@ -204,6 +204,7 @@ export class BallView {
     this.faceRoll = 0;
     this.facePitch = 0;
     this.lookLead = 0;
+    this.rollBob = 0;
 
     // GHOSTING / AFTERIMAGE TRAIL: rastros da bola em alta velocidade
     this.trailOn = true;
@@ -279,9 +280,17 @@ export class BallView {
     // squish clássico: sq>0 = ACHATADA (largo e baixo), sq<0 = ESTICADA
     // (antes estava invertido: a bola ficava alta na aterragem e baixa no salto)
     const wind = p.charging ? (p.charge || 0) * 0.12 : 0; // fica "enrolada" carregando
-    const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6));
+    // SALTITAR ROLANDO: uma bola que rola não desliza lisa — ela pulsa no ritmo
+    // do próprio rolamento. A fase avança com a DISTÂNCIA andada (não com o tempo),
+    // então para de "pulsar" quando a bola para.
+    const rolling = (p.onGround ?? true) && Math.abs(p.vx || 0) > 2.5 && !p.thrown;
+    this.rollBob += Math.abs(p.vx || 0) * dt * 2.4;
+    const bob = rolling ? Math.sin(this.rollBob) * 0.045 : 0;
+    const hop = rolling ? Math.abs(Math.sin(this.rollBob)) * 0.05 : 0;
+    const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6 + bob));
     const sxz = 1 / Math.sqrt(sy);
     g.scale.set(sxz, sy, sxz);
+    g.position.y = p.y + hop;
 
     // ---- modo tapa: o arco aparece e varre dentro do limite de graus ----
     if (this.swipe) {

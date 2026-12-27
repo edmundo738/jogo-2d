@@ -298,6 +298,12 @@ export class AudioEngine {
         noise(0.14, 0.1, 900, 0.7);
         blip(380, 0.12, 'square', 0.07, 160);
         break;
+      case 'bounce':
+        // "boing" de borracha: sobe rápido no ataque e relaxa (não é 'jump')
+        blip(150, 0.16, 'sine', 0.13, 330, 4);
+        blip(255, 0.09, 'triangle', 0.045, 190, 2);
+        noise(0.05, 0.028, 1300, 1.4);
+        break;
       case 'skid':
         noise(0.12, 0.07, 900, 0.8);
         blip(300, 0.09, 'triangle', 0.05, 180, 2);

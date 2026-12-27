@@ -620,6 +620,41 @@ export class Game {
     }
   }
 
+  /** QUIQUE NATURAL: a bola caiu e voltou a subir (física de bola, sem apertar nada) */
+  onBounce(p, impact, n = 1) {
+    const strength = Math.min(1, impact / 24);
+    this.ball.squash(0.1 + strength * 0.26);
+    this.particles.burst('dust', p.x, p.y - p.r, 3 + Math.round(strength * 8), {
+      color: this.level.biome.metal.light,
+      spread: 1.6 + strength * 2.4,
+      life: 0.32 + strength * 0.2,
+      grav: 3.2,
+      directionless: true,
+    });
+    // o som desce de tom a cada quique da mesma queda (bola perdendo energia)
+    audio.sfx('bounce', { pitch: 1.12 - Math.min(0.4, impact * 0.012) - Math.min(0.2, (n - 1) * 0.05) });
+    if (impact > 12) {
+      this.particles.ring(p.x, p.y - p.r, 1.4 + strength * 1.8, this.level.biome.accent, 0.24);
+    }
+    if (impact > 15) this.stage.addShake(strength * 0.22);
+    if (n === 1 && impact > 18) this.hitstop(0.025);
+  }
+
+  /** baque de cabeça no teto: a bola volta para baixo (física de bola) */
+  onCeilingBounce(p, impact) {
+    const strength = Math.min(1, impact / 24);
+    this.ball.squash(-(0.1 + strength * 0.16));
+    this.particles.burst('dust', p.x, p.y + p.r, 5, {
+      color: this.level.biome.metal.light,
+      spread: 1.8 + strength * 2,
+      life: 0.3,
+      grav: -1.2,
+      directionless: true,
+    });
+    audio.sfx('bounce', { pitch: 0.82 });
+    this.stage.addShake(0.12 + strength * 0.14);
+  }
+
   /** RESTITUTION: apertou salto no instante da aterragem → quique ganho */
   onSuperBounce(p, impact) {
     const strength = Math.min(1, impact / 26);

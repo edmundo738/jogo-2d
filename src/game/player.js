@@ -35,6 +35,14 @@ const MAX_FALL = 33;
 const COYOTE = 0.12;
 const BUFFER = 0.14;
 const SLAM_SPEED = 27;
+// FÍSICA DE BOLA: a bola é uma BOLA — ela não "pousa e para", ela quica.
+// A restituição (< 1) garante que cada quique é mais baixo que o anterior,
+// até assentar. Abaixo de REST_MIN o impacto não merece quique (senão a bola
+// treme para sempre em cima de plataformas).
+const RESTITUTION = 0.52;
+const REST_MIN_MOVE = 18;   // correndo/controlando: só quedas grandes quicam
+const REST_MIN_IDLE = 4;    // parada (caindo reto): quica mais fácil — é uma bola
+const REST_CAP = 0.9;
 
 export class Player {
   constructor(ctx) {
@@ -94,6 +102,9 @@ export class Player {
     this.cornerKick = 0;     // subiu raspando a quina e foi corrigido
     this.skidT = 0;          // poeira de derrapagem (cooldown)
     this.superBounceT = 0;   // quique ganho ao apertar salto na aterragem
+    this.bounceN = 0;        // quantos quiques naturais nesta queda (para o som/dust)
+    this.noJumpCut = 0;      // quique NÃO é salto: não sofre o corte de altura
+    this.rollBob = 0;        // fase do 'saltitar' visual enquanto rola
     this.turnDir = 0;
   }
 
@@ -185,6 +196,7 @@ export class Player {
     this.skidT = Math.max(0, this.skidT - dt);
     this.cornerKick = Math.max(0, this.cornerKick - dt * 4);
     this.superBounceT = Math.max(0, this.superBounceT - dt);
+    this.noJumpCut = Math.max(0, (this.noJumpCut || 0) - dt);
     if (this.thrown) {
       this.thrownT = (this.thrownT || 0) + dt;
       if (this.thrownT > 2.2) this.endThrow(true);
@@ -350,7 +362,7 @@ export class Player {
       }
     }
     // altura de salto variável — mas a bola ARREMESSADA não sofre isso (é projétil)
-    if (!jumpHeld && this.vy > 0 && !this.charging && !this.thrown) this.vy *= Math.pow(0.02, dt);
+    if (!jumpHeld && this.vy > 0 && !this.charging && !this.thrown && this.noJumpCut <= 0) this.vy *= Math.pow(0.02, dt);
 
     /* ---------------- queda pesada ---------------- */
     if (downHeld && !this.onGround && !this.slam && this.vy < 6) {
@@ -435,6 +447,11 @@ export class Player {
       }
       this.onGround = this.contacts.ground;
       this.groundSolid = this.contacts.groundSolid;
+      // TETO: um baque de cabeça com velocidade volta para baixo (como bola)
+      if (this.contacts.ceiling && !this.thrown && preVy > 6.5) {
+        this.vy = -Math.min(preVy * 0.34, 9);
+        if (ctx.onCeilingBounce) ctx.onCeilingBounce(this, preVy);
+      }
       if (this.contacts.wall !== 0) {
         this.wallDir = this.contacts.wall;
         this.wallTimer = 0.18;
@@ -479,7 +496,7 @@ export class Player {
       // super quique; segurar sem apertar absorve (squash maior, sem quique).
       const canBounce =
         !wasGround && !this.thrown && impact > 7 && this.jumpBuffer > 0 && this.vy <= 0.001;
-      const absorbed = !wasGround && jumpHeld && !canBounce && impact > 9;
+      const absorbed = !wasGround && (jumpHeld || downHeld) && !canBounce && impact > 5;
       this.coyote = COYOTE + (this.coyoteBonus || 0);
       this.jumpsUsed = 0;
       if (!wasGround) ctx.onLand(this, prevVy, { canBounce, absorbed, impact });
@@ -489,9 +506,27 @@ export class Player {
         this.jumpBuffer = 0;
         this.jumpsUsed = 1;
         this.superBounceT = 0.3;
+        this.noJumpCut = 0.5;
+        this.bounceN = 0;
         this.react('launch');
         ctx.sfx('jump');
         if (ctx.onSuperBounce) ctx.onSuperBounce(this, impact);
+      } else if (
+        !wasGround && !absorbed && !this.thrown &&
+        impact > (Math.abs(this.vx) < 2 ? REST_MIN_IDLE : REST_MIN_MOVE)
+      ) {
+        // QUIQUE NATURAL: caiu de uma altura → volta a subir com 52 % da energia.
+        // Encadeia sozinho enquanto o impacto passar de REST_MIN (bola de verdade).
+        this.vy = Math.min(impact * RESTITUTION, JUMP * REST_CAP);
+        this.y += 0.02;                 // desencosta do chão neste frame
+        this.onGround = false;
+        this.contacts.ground = false;
+        this.jumpsUsed = 0;             // quicar NÃO gasta salto
+        this.bounceN = Math.min(6, (this.bounceN || 0) + 1);
+        this.noJumpCut = 0.5;   // deixa o quique subir inteiro (senão morre no 1º frame)
+        if (ctx.onBounce) ctx.onBounce(this, impact, this.bounceN);
+      } else if (wasGround) {
+        this.bounceN = 0;
       }
       this.lastGroundY = this.y;
     } else {

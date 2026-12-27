@@ -87,11 +87,71 @@ o efeito "ferveria" — isso é a diferença entre taste e ruído.
 | Técnica | Estado | Onde | Valor |
 |---|---|---|---|
 | **Velocity-Based Rotation** | já existia ✅ | `ball.js` `spinAngle += vx·dt·1.6` | gira ao andar e mantém inércia no ar |
-| **Restitution Control** | **novo** 🆕 | `player.js` aterragem | apertou salto no toque (impacto > 7) → **super quique** (62 % do impacto, medido vy 14.1); segurando → **absorve** (squash maior, sem quique) |
+| **Restitution Control** | **novo** 🆕 | `player.js` aterragem | sem apertar nada → **quique natural de 52 %** (ver 5.1); apertou salto no toque (impacto > 7) → **super quique** (62 %, medido vy 14.1); segurando salto/↓ → **absorve** (squash maior, sem quique) |
 | **Fast Fall / Ground Pound** | já existia ✅ | `player.js` `SLAM_SPEED 27` | ↓ no ar = pedra + onda de choque ao chegar |
 | **Eye / Face tracking** | **novo** 🆕 | `ball.js` + `src/game/face.js` | olhos seguem a velocidade (não a mira) e o rosto inclina **0.167 rad** (~10°) + pitch 0.19 na queda |
 | **Dynamic Mass / Buoyancy / material** | não aplicável ⛔ | — | o jogo não tem água nem estados de material (bola de pedra/praia) |
 | **Slope Physics** | não aplicável ⛔ | — | as fases são blocos de tiles, sem rampas contínuas |
+
+---
+
+## 5.1 O quique natural — "é uma bola, tem de saltitar"
+
+Antes: a bola pousava e ficava colada ao chão até o jogador apertar salto.
+Agora ela tem **restituição de verdade** e o game feel responde a cada quique.
+
+```js
+// player.js — constantes
+const RESTITUTION   = 0.52;   // devolve 52 % da energia em cada quique
+const REST_MIN_MOVE = 18;     // correndo: só quedas grandes (≥ 3.7 u) quicam
+const REST_MIN_IDLE = 4;      // caindo reto/parada: quica fácil (é uma bola)
+
+// player.js — na aterragem, sem input nenhum
+this.vy = Math.min(impact * RESTITUTION, JUMP * REST_CAP);
+this.y += 0.02;                // desencosta do chão para não re-colidir no mesmo frame
+this.onGround = false;
+this.jumpsUsed = 0;            // quicar NÃO gasta o salto
+this.noJumpCut = 0.5;          // quique não é salto: não sofre o corte de altura
+this.bounceN++;                // 1º, 2º, 3º quique da mesma queda → som desce
+ctx.onBounce(this, impact, this.bounceN);
+```
+
+Porque os dois limiares: um quique a cada degrau de 10 cm deixa o platforming
+impreciso (o bot de travessia travava em cima de pilhas de caixote). Assim,
+**correndo** a bola só quica em quedas de verdade (≥ 3.7 u) e **parada/caindo
+reto** ela quica com qualquer toque — que é o que se espera de uma bola.
+
+Medido no `feel.test.mjs` (queda de 9 u, sem apertar nada):
+
+```
+ok   bola quica sozinha ao cair de 9 u (3 quiques sem apertar nada)
+ok   restituição < 1: cada quique é mais fraco (27.1 → 12.8 → 6.3)
+ok   a bola assenta no fim (onGround true, vy 0.00)
+ok   ↓ na queda absorve o impacto (quiques 0, vy máx 0.00)
+ok   teto: bateu a 10.1 u/s e voltou para baixo (física de bola)
+```
+
+![física de bola](bounce-physics.png)
+
+*Imagem gerada da simulação real (`/tmp/t/bouncesheet.mjs`): a bola desce 9 u,
+achata no impacto de 26, sobe a 52 % da energia, quica de novo a 13 e a 6 e
+assenta. Os valores de escala saem do próprio `BallView`.*
+
+**O que acompanha cada quique** (`game.js` → `onBounce` / `onCeilingBounce`):
+
+| Sinal | Valor |
+|---|---|
+| Squash | `ball.squash(0.1 + min(1, impacto/24) * 0.26)` → achatada no toque, esticada na subida |
+| Poeira | 3–11 partículas (`directionless`, `grav 3.2`, vida 0.32–0.52 s) |
+| Anel de choque | só impacto > 12 (`particles.ring`) |
+| Shake | só impacto > 15 (`stage.addShake(strength * 0.22)`) |
+| Hitstop | 25 ms no **1º** quique com impacto > 18 |
+| Som | `sfx('bounce', { pitch: 1.12 − impacto·0.012 − (n−1)·0.05 })` → **o tom desce a cada quique** (bola perdendo energia) |
+| Teto | `preVy > 6.5` → volta a descer a 34 % (`min(preVy*0.34, 9)`), squash invertido, poeira a cair, som a 0.82 |
+
+**Saltitar rolando** (`ball.js`): rolando (`onGround && |vx| > 2.5`) a bola pulsa
+com fase por **distância** (`rollBob += |vx|·dt·2.4`), `bob 0.045` na escala e
+`hop 0.05` na altura — 9 % de variação rolando, 0.00 % parada.
 
 ---
 
@@ -126,7 +186,7 @@ ok pitch do rosto responde à queda (0.189 rad)
 
 | Suíte | O que cobre |
 |---|---|
-| `feel.test.mjs` (24) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
+| `feel.test.mjs` (35) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, **quique natural + restituição + quique de teto**, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
 | `mech.test.mjs` | manivela, arremesso, quique, inimigos |
 | `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
 | demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
