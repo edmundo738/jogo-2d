@@ -357,7 +357,10 @@ export class BallView {
     const idle = (p.onGround ?? true) && Math.abs(p.vx || 0) < 0.7;
     this.breath += dt * (idle ? 2.1 : 7);
     const breathe = idle ? Math.sin(this.breath) * 0.012 : 0;
-    const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6 + bob + breathe));
+    // ganho do amassar por perfil (borracha amassa muito, pinball quase nada)
+    const sqGain = p.feel ? p.feel.squash : 1;
+    const sqVis = this.sq * sqGain;
+    const sy = Math.max(0.5, Math.min(1.6, 1 - sqVis - wind * 0.6 + bob + breathe));
     const sxz = 1 / Math.sqrt(sy);
     // eixo do amassamento: chão/teto achata em Y, PAREDE achata em X
     if (this.sqAxisX && Math.abs(this.sq) > 0.02) g.scale.set(sy, sxz, sxz);
@@ -415,6 +418,8 @@ export class BallView {
     const faceState = this.face.update(dt, {
       speed: p.speed ?? sp,
       speedX: Math.abs(p.vx || 0),
+      rollVel: this.rollVel,          // rad/s da pele: manda no esconder do rosto
+      feel: p.feel,                    // o perfil escolhido (1..5)
       grounded: p.onGround || p.grounded || false,
       lookX,
       lookY,
@@ -489,7 +494,8 @@ export class BallView {
 
     // ---- rastro (ghosting) quando a bola voa ou corre muito ----
     this.ghostCd = Math.max(0, this.ghostCd - dt);
-    const fast = sp > 11 || p.thrown || (p.launchT || 0) > 0;
+    const trailAt = Math.max(9, (p.feel ? p.feel.trailAt : 7) + 4);   // rasto só no voo/fuga
+    const fast = sp > trailAt || p.thrown || (p.launchT || 0) > 0;
     if (this.trailOn && fast && this.ghostCd <= 0) {
       this.ghostCd = 0.028;
       const gh = this.ghosts.find((q) => q.life <= 0) || this.ghosts[0];

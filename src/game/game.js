@@ -4,6 +4,7 @@ import { Stage } from './stage.js';
 import { Particles } from './particles.js';
 import { LevelView } from './levelview.js';
 import { Player } from './player.js';
+import { setFeel } from './feel-profile.js';
 import { BallView } from './ball.js';
 import { generateFloor, FLOORS } from './levelgen.js';
 import { updateEnemies, updateBoss, updateShockwaves } from './enemies.js';
@@ -1301,6 +1302,13 @@ export class Game {
   step(dt) {
     if (this.input.wasPressed('pause')) this.togglePause();
     if (this.input.wasPressed('mute')) this.toggleMute();
+    // 1..5: troca a sensação da bola ao vivo para se poder ESCOLHER a que fica
+    for (let i = 1; i <= 5; i++) {
+      if (this.input.wasPressed(`feel${i}`)) {
+        const pf = setFeel(i - 1);
+        this.showHint(`sensação ${pf.id}/5 · ${pf.name} — ${pf.pitch}`, 3.2);
+      }
+    }
     if (this.mode === 'play' && this.input.wasPressed('reset')) this.respawnAtCheckpoint();
     if (this.mode === 'title' && (this.input.wasPressed('confirm') || this.input.wasPressed('jump'))) {
       this.startRun();

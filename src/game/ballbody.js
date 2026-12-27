@@ -128,6 +128,7 @@ export class BallBody {
   step(dt, opts = {}) {
     const solids = opts.solids || [];
     const r = this.r;
+    this.movingE = opts.movingE;
 
     // ---- 1. forças de campo ----
     if (opts.gravity) this.vy -= opts.gravity * dt;
@@ -238,7 +239,10 @@ export class BallBody {
       : from !== 'ground'
         ? PHYS.MIN_BOUNCE_SIDE
         : moving ? PHYS.MIN_BOUNCE_GROUND : PHYS.MIN_BOUNCE_IDLE;
-    const e = impact > limiar ? (from === 'ground' && moving ? mat.e * PHYS.MOVING_E : mat.e) : 0;
+    // restituição no chão a correr vem do PERFIL de sensação (0.18 rija …
+    // 0.46 borracha); a parede usa sempre a mola do material
+    const movingE = this.movingE ?? PHYS.MOVING_E;
+    const e = impact > limiar ? (from === 'ground' && moving ? mat.e * movingE : mat.e) : 0;
     const jn = -(1 + e) * vn;
     this.vx += jn * nx;
     this.vy += jn * ny;

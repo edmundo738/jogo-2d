@@ -47,6 +47,7 @@ export const FACE_DEFAULTS = {
   sparkle: 0,
   vein: 0,
   withMouth: true,
+  alpha: 1,
 };
 
 /* ----------------------------- curvas em polilinha ----------------------------- */
@@ -136,6 +137,7 @@ export class FacePainter {
       q(s.browAngle, 24), q(s.browLift, 12), q(s.squashY, 16),
       q(s.sweat, 8), q(s.tear, 8), q(s.sparkle, 8), q(s.vein, 8),
       s.withMouth ? 1 : 0,
+      q(s.alpha ?? 1, 24),
       (s.mood === 'dizzy' || s.mood === 'nervous') ? Math.floor(s.time * 14) : 0,
     ].join(':');
     if (key === this.lastKey) return false;
@@ -158,6 +160,9 @@ export class FacePainter {
     const W = FACE_W;
     const H = FACE_H;
     g.clearRect(0, 0, W, H);
+    // transparência do rosto inteiro (a bola rola e a cara desvanece)
+    this._alpha = clamp(s.alpha ?? 1, 0, 1);
+    g.globalAlpha = this._alpha;
 
     // ROLAGEM: o rosto gira DENTRO do desenho (é uma decalque na bola, não um
     // adesivo flutuando). O canvas tem margem: 360° não corta os olhos.
@@ -176,6 +181,7 @@ export class FacePainter {
     if (this.withMouth) this.drawMouth(g, s, squashShift);
     this.drawMarks(g, s, eyeY);
     g.restore();
+    g.globalAlpha = 1;
   }
 
   /** compatibilidade: pinta só o par de olhos */
@@ -232,7 +238,7 @@ export class FacePainter {
       }
       // brilho baixinho sob a pálpebra (dá volume, não parece olho aberto)
       g.save();
-      g.globalAlpha = 0.5;
+      g.globalAlpha = (this._alpha ?? 1) * 0.5;
       g.strokeStyle = '#ffffff';
       g.lineWidth = 7;
       g.lineCap = 'round';
@@ -642,7 +648,7 @@ export class FacePainter {
         const y = eyeY + 46;
         g.save();
         g.fillStyle = '#8fd8ff';
-        g.globalAlpha = Math.min(1, s.tear);
+        g.globalAlpha = (this._alpha ?? 1) * Math.min(1, s.tear);
         g.beginPath();
         g.moveTo(x, y - 16);
         cubic(g, x, y - 16, x + 11, y + 3, x + 8, y + 16, x, y + 16);
@@ -656,7 +662,7 @@ export class FacePainter {
       const y = eyeY - 74;
       g.save();
       g.fillStyle = '#8fd8ff';
-      g.globalAlpha = Math.min(1, s.sweat);
+      g.globalAlpha = (this._alpha ?? 1) * Math.min(1, s.sweat);
       g.beginPath();
       g.moveTo(x, y - 18);
       cubic(g, x, y - 18, x + 12, y + 2, x + 9, y + 18, x, y + 18);
@@ -671,7 +677,7 @@ export class FacePainter {
       const amt = Math.min(1, s.sparkle);
       for (const [x, y, r] of [[RIGHT_X + 96, eyeY - 92, 20], [LEFT_X - 104, eyeY - 40, 12]]) {
         g.save();
-        g.globalAlpha = amt;
+        g.globalAlpha = (this._alpha ?? 1) * amt;
         g.fillStyle = 'rgba(255,240,178,0.95)';
         for (let i = 0; i < 4; i++) {
           const a = (i * Math.PI) / 2;
@@ -692,7 +698,7 @@ export class FacePainter {
       const x = LEFT_X - 120;
       const y = eyeY - 96;
       g.save();
-      g.globalAlpha = Math.min(1, s.vein);
+      g.globalAlpha = (this._alpha ?? 1) * Math.min(1, s.vein);
       g.strokeStyle = '#ff4d6d';
       g.lineWidth = 7;
       g.lineCap = 'round';

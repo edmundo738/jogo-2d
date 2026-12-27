@@ -394,6 +394,50 @@ Prova: `docs/pancada.png` (4 momentos + linha do tempo) e `docs/rolagem.png`
 
 ---
 
+## 5.5 O ROSTO QUE SE ESCONDE AO ROLAR (Bounce Tales) + as 5 sensações
+
+O pedido: *"quero que a bola role, os olhos desapareçam como no Bounce Tales e só
+voltem ao parar de forma suave"*, *"que pareça mesmo elástica… tipo bola de
+basquete"*. Duas coisas: **um mecanismo** (o rosto que foge) e **cinco
+temperamentos** para escolher.
+
+### 5.5.1 O mecanismo (`src/game/face.js` → `paint` em `src/art/face.js`)
+
+| Peça | Regra |
+|---|---|
+| Esconder por **rotação** | `rot = clamp((ω − 0.35·hideSpin) / (0.65·hideSpin), 0, 1)` — a bola gira, não se distingue a marca |
+| Esconder por **tempo** | `time = clamp(tRolando / hideTime, 0, 1)` — rola há mais de X segundos |
+| Os dois **coexistem** | `esconder = max(rot, time)` — o que for mais forte manda (pedido explícito) |
+| No **ar** | `esconder ×= 0.1` e a espera do regresso não se aplica: o rosto volta depressa para se ler o salto |
+| Estados que mandam | `hurt`, `dead`, `dizzy`, `shock`, `nervous`, `happy`, `grin` mostram a cara sempre (é informação, não enfeite) |
+| Esconder | `damp` para 16/s → não há "pop" |
+| **Voltar** | espera `returnDelay`, depois `damp` para `returnRate` → sobe suave |
+| Acordar | ao passar de α 0.55 a subir dispara **uma piscada** |
+| Textura | `globalAlpha` real no canvas do rosto (medido: 45 693 px com α=1 → **0 px** com α=0), e as marcas (suor/lágrima) **multiplicam** por esse α |
+
+### 5.5.2 As cinco sensações (`src/game/feel-profile.js`, teclas **1..5**)
+
+O motor é o mesmo (`ballbody.js`); muda o temperamento em oito números.
+
+| # | Nome | Rampa | Travagem (7.6 u/s) | Esconde (rolar devagar) | Volta | Quique |
+|---|---|---|---|---|---|---|
+| 1 | Tênis | ×1.30 | 0.72 u | 0.48 s | 1.35 s | 0.10 u |
+| 2 | **Basquete** (padrão) | ×0.95 | 1.64 u | 0.67 s | 1.58 s | 0.06 u |
+| 3 | Borracha | ×1.15 | 0.88 u | 0.45 s | 1.30 s | 0.18 u |
+| 4 | Praia | ×0.70 | 3.18 u | 0.88 s | 1.87 s | 0.05 u |
+| 5 | Pinball | ×1.50 | 0.13 u | 0.38 s | 1.27 s | 0.03 u |
+
+Duas coisas medidas que valem a pena: a rolar **depressa** (18 rad/s) todas
+escondem o rosto em **0.25 s**; a rolar **devagar** (1.8 rad/s) quem decide é o
+tempo — e aí os perfis separam-se de 0.38 s (Pinball) a 0.88 s (Praia). Ou seja,
+o caminho da rotação serve para a velocidade, o do tempo serve para a insistência,
+e nenhum dos dois precisa de um `if` novo por superfície.
+
+Prova: `docs/sensacao-5.png` (os quatro estados do rosto com a pintura real do
+jogo + os números medidos na hora) e `movimento.test.mjs` (13 asserções).
+
+---
+
 ## 6. O pedido literal: "olhos seguem a direção do movimento com uma pequena inclinação"
 
 ```js

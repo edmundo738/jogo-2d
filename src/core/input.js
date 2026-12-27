@@ -20,6 +20,12 @@ const KEYMAP = {
   KeyP: 'pause',
   KeyM: 'mute',
   Enter: 'confirm',
+  // 1..5 trocam a SENSACÃO da bola em tempo real (ver feel-profile.js)
+  Digit1: 'feel1',
+  Digit2: 'feel2',
+  Digit3: 'feel3',
+  Digit4: 'feel4',
+  Digit5: 'feel5',
 };
 
 export class Input {

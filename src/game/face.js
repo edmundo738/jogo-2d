@@ -99,6 +99,14 @@ export class FaceController {
     this.look = { x: 0, y: 0 };
     this.time = 0;
     this.blink = 0;
+    // ---- ROSTO QUE SE ESCONDE (Bounce Tales) ----
+    // A bola rola: o rosto desvanece. Os dois caminhos coexistem:
+    //   · ROTAÇÃO — gira depressa, não se distingue a marca (some já a correr)
+    //   · TEMPO   — rola há mais de X segundos (some mesmo a rolar devagar)
+    // Volta suave quando para: espera `returnDelay` e sobe com `returnRate`.
+    this.faceAlpha = 1;      // 1 = rosto todo, 0 = bola lisa
+    this.rollT = 0;          // segundos a rolar sem parar
+    this.faceReturnT = 0;    // espera antes de reaparecer
   }
 
   /** pede uma emoção (evento do jogo). Prioridade alta vence; baixa espera a vez. */
@@ -243,6 +251,9 @@ export class FaceController {
 
     this.blink = clamp(Math.max(blink, this.locoClose, this.staticBlink || 0), 0, 1);
 
+    // ---------------- o rosto esconde-se ao rolar ----------------
+    this.updateShow(ctx, dt);
+
     const wince = this.winceT > 0 && this.winceAmt > 0.35 && this.mood !== 'dead';
     return {
       mood: this.mood,
@@ -259,7 +270,58 @@ export class FaceController {
       sweat: this.marks.sweat,
       tear: this.marks.tear,
       sparkle: this.marks.sparkle,
+      alpha: this.faceAlpha,
     };
+  }
+
+  /**
+   * Quanto do rosto se vê. Uma conta só para todas as superfícies do jogo:
+   * esconder = max(rotação, tempo) e, no ar, o rosto volta (para ler o salto).
+   */
+  updateShow(ctx, dt) {
+    const feel = ctx.feel;
+    const air = ctx.grounded === false;
+    // estados que MANDAM no rosto: dano, morte, tontura e festa mostram a cara
+    // sempre — é informação de jogo, não enfeite.
+    const forced = ['hurt', 'dead', 'dizzy', 'shock', 'nervous', 'happy', 'grin'].includes(this.mood);
+
+    let hide = 0;
+    if (!forced && feel) {
+      const roll = Math.abs(ctx.rollVel || 0);          // rad/s da pele
+      const spd = Math.abs(ctx.speed || 0);
+      const rolando = roll > 1.1 || spd > 1.1;
+      this.rollT = rolando ? this.rollT + dt : Math.max(0, this.rollT - dt * 3);
+
+      // (a) rotação: esconde entre 35 % e 100 % do hideSpin do perfil
+      const rotHide = clamp((roll - feel.hideSpin * 0.35) / Math.max(0.001, feel.hideSpin * 0.65), 0, 1);
+      // (b) tempo: esconde ao fim de hideTime a rolar
+      const timeHide = clamp(this.rollT / Math.max(0.05, feel.hideTime), 0, 1);
+      hide = Math.max(rotHide, timeHide);
+
+      // no ar o rosto volta (escolha do jogador: ler a reação do salto)
+      if (air && feel.airFace) hide *= 0.1;
+    }
+
+    const alvo = 1 - hide;
+    if (alvo > this.faceAlpha + 0.001) {
+      // a VOLTAR: primeiro a espera, depois a subida suave
+      // NO AR a espera não se aplica: o salto é um evento, o rosto volta já
+      if (this.faceReturnT > 0 && !air) {
+        this.faceReturnT -= dt;
+      } else {
+        const antes = this.faceAlpha;
+        const taxa = (feel ? feel.returnRate : 10) * (air ? 1.5 : 1);
+        this.faceAlpha = damp(this.faceAlpha, alvo, taxa, dt);
+        // pisca ao reaparecer (parece acordar)
+        if (feel?.blinkOnReturn && antes < 0.55 && this.faceAlpha >= 0.55 && !this.blinksLocked()) this.blinkP = 0;
+        if (alvo - this.faceAlpha < 0.01) this.faceAlpha = alvo;
+      }
+    } else {
+      // a ESCONDER: rápido, mas não instantâneo (nada de "pop")
+      this.faceAlpha = damp(this.faceAlpha, alvo, 16, dt);
+      if (this.faceAlpha < 0.3 && feel) this.faceReturnT = feel.returnDelay;
+    }
+    if (this.faceAlpha < 0.02) this.faceAlpha = 0;
   }
 
   blinksLocked() {

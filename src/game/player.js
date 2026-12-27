@@ -1,6 +1,7 @@
 // Jogador: bola vermelha com física de plataforma, parkour, escalada em vinhas,
 // salto duplo, queda pesada e lançamento carregado (mira com o mouse).
 import { collide, overlapsRect } from './physics.js';
+import { feel } from './feel-profile.js';
 import { BallBody } from './ballbody.js';
 import { PLAYER_RADIUS } from './levelgen.js';
 
@@ -187,6 +188,9 @@ export class Player {
     const ctx = this.ctx;
     const level = ctx.level;
     const input = ctx.input;
+    // perfil de sensação activo (1..5) — lido por quadro para as teclas 1..5
+    // poderem trocar a bola em tempo real
+    this.feel = feel();
     if (this.dead) {
       this.vy = Math.max(this.vy - GRAV * dt, -MAX_FALL);
       this.y += this.vy * dt;
@@ -408,18 +412,36 @@ export class Player {
         this.turnDir = Math.sign(dirX);
         if (ctx.onSkid) ctx.onSkid(this, Math.sign(dirX));
       }
-      const accel = this.onGround ? ACCEL_GROUND : ACCEL_AIR * (this.airControl || 1);
+      // rampa e travagem vêm do PERFIL de sensação (1..5): a mesma física,
+      // outro temperamento (ver src/game/feel-profile.js)
+      const pf = this.feel || feel();
+      const aBase = this.onGround ? ACCEL_GROUND : ACCEL_AIR * (this.airControl || 1);
+      const aMul = target !== 0 && Math.sign(target) === Math.sign(this.vx) ? pf.accel : pf.brake;
+      const accel = aBase * aMul;
       this.vx += Math.max(-accel * dt, Math.min(accel * dt, target - this.vx));
     } else if (this.onGround) {
-      // no chão, sem input, para depressa (é o freio do jogador)
-      this.vx *= Math.pow(0.001, dt * 11 * 0.35);
-      if (Math.abs(this.vx) < 0.15) this.vx = 0;
+      // no chão, sem input. `slide` do perfil = segundos de derrapagem antes de
+      // a travagem morder (0 = trava em seco, 0.4 = desliza como bola de praia)
+      const pf = this.feel || feel();
+      if (this.slideT == null) this.slideT = 0;
+      // o deslize começa no INSTANTE em que se larga a tecla (borda), não
+      // enquanto se anda depressa — senão nunca acabava
+      if (Math.abs(this.vx) > 3.2 && pf.slide > 0 && (this.prevDirX || 0) !== 0) this.slideT = pf.slide;
+      if (this.slideT > 0) {
+        this.slideT = Math.max(0, this.slideT - dt);
+        this.vx *= Math.pow(0.5, dt * 1.6);          // derrapagem curta
+      } else {
+        this.vx *= Math.pow(0.001, dt * 11 * 0.35 * pf.brake);
+      }
+      if (Math.abs(this.vx) < 0.15) { this.vx = 0; this.slideT = 0; }
     } else {
       // NO AR a bola mantém o embalo: o arrasto antigo (2.4) comia ~90 % da
       // velocidade por segundo e matava ricochete, arremesso e mini-quiques.
       this.vx *= Math.pow(0.5, dt * 0.6);
       if (Math.abs(this.vx) < 0.1) this.vx = 0;
     }
+
+    this.prevDirX = dirX;
 
     /* ---------------- gravidade (quem integra é o corpo) ---------------- */
     let grav = 0;
@@ -477,6 +499,7 @@ export class Player {
         magnus: !this.onGround && Math.abs(this.spin) > 0.6,
         magnusK: MAGNUS_K,
         noSleep: this.thrown,
+        movingE: this.feel ? this.feel.groundE : undefined,
       });
       // guarda-costas: nenhum número inválido pode envenenar o estado do jogo
       if (!Number.isFinite(body.vx) || !Number.isFinite(body.vy) || !Number.isFinite(body.spin)) {
