@@ -122,7 +122,12 @@ export class LevelView {
         const planeH = hTiles + (PAD * 2) / TILE;
         const mat = this._mat(tex, { alphaTest: 0.35 });
         const mesh = new THREE.Mesh(this._plane(planeW, planeH), mat);
-        mesh.position.set(s.x + s.w / 2, s.y + (hTiles * 1) / 2, 0);
+        // ENCAIXE COM A FÍSICA: a textura tem uma margem de PAD px por cima da
+        // superfície (tufos de relva, rachaduras). Se o plano ficar centrado no
+        // sólido, essa margem é desenhada ACIMA do chão e a bola — que assenta
+        // na colisão — parece meio enterrada. Desce-se o plano uma margem para
+        // que a linha da relva caia exactamente na superfície de colisão.
+        mesh.position.set(s.x + s.w / 2, s.y + (hTiles * 1) / 2 - PAD / TILE, 0);
         mesh.renderOrder = 2;
         this.root.add(mesh);
         s.mesh = mesh;

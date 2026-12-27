@@ -59,16 +59,6 @@ export class BallView {
       emissive: new THREE.Color('#2a0008'),
       emissiveIntensity: 0.4,
     });
-    // RELEVO: o pixel art vira normal map (a luminância é a altura). A partir
-    // daqui o pontilhado responde à luz como pedra porosa, não como adesivo.
-    try {
-      this.normalTex = toTexture(makeBallNormal(makeBallSkin(64, 32), 2.4), { mipmaps: false });
-      this.normalTex.wrapS = THREE.RepeatWrapping;
-      this.bodyMat.normalMap = this.normalTex;
-      this.bodyMat.normalScale = new THREE.Vector2(1.1, 1.1);
-    } catch (err) {
-      console.warn('relevo da pele indisponível:', err);
-    }
     // UMA geometria para todas as cascas: corpo, contorno, rim e luz de chão
     // deformam juntos (senão o contorno "descola" quando a bola amassa).
     // ---- PROFUNDIDADE (shader): auréola de borda que respira devagar ----
@@ -85,33 +75,12 @@ export class BallView {
         depthWrite: false,
         opacity: 0.9,
       });
-      // PARALLAX DO BRILHO: um deslocamento que acompanha a velocidade e a
-      // câmara. A luz "atrasa" um pouco — é o que o olho lê como volume.
-      this.parallaxU = tslUniform(new THREE.Vector2(0, 0));
-
-      // ESPECULAR a partir do pixel art: amostra a pele em 5 pontos, o gradiente
-      // dá uma normal local, e a luz bate nela. Assim o brilho CORRE pelos
-      // relevos quando a bola roda — sem geometria nova.
-      const uvP = tslUv().add(this.parallaxU);
-      const passo = tslVec2(1 / 64, 1 / 32);
-      const lum = (c) => tslDot(c, tslVec3(0.299, 0.587, 0.114));
-      const cD = lum(tslTexture(this.skinTex, uvP).rgb);
-      const cE = lum(tslTexture(this.skinTex, uvP.sub(passo)).rgb);
-      const cC = lum(tslTexture(this.skinTex, uvP.add(passo)).rgb);
-      const cB = lum(tslTexture(this.skinTex, tslVec2(uvP.x, uvP.y.sub(passo.y))).rgb);
-      const cT = lum(tslTexture(this.skinTex, tslVec2(uvP.x, uvP.y.add(passo.y))).rgb);
-      // gradiente -> normal local (x: esquerda/direita, y: baixo/cima, z: para fora)
-      const nLocal = tslNormalize(tslVec3(tslMul(tslSub(cE, cC), tslFloat(6)), tslMul(tslSub(cT, cB), tslFloat(6)), tslFloat(1)));
-      const luzDir = tslNormalize(tslVec3(-0.45, 0.62, 0.65));
-      const meio = tslNormalize(tslAdd(luzDir, tslVec3(0, 0, 1)));
-      const espec = tslPow(tslMax(tslDot(nLocal, meio), tslFloat(0)), tslFloat(26));
-      const brilho = tslMul(espec, tslFloat(0.85));
-
-      glowMat.colorNode = tslAdd(tslColor('#ff3348').mul(forca), tslColor('#fff2f4').mul(brilho));
+      // auréola de borda: só o que dá volume, sem nada a piscar por cima da pele
+      glowMat.colorNode = tslColor('#ff5a68').mul(forca);
       this.glowMat = glowMat;
-      // verniz: o mesmo especular, mais estreito e mais quente (pele oleosa)
-      const especFino = tslPow(tslMax(tslDot(nLocal, meio), tslFloat(0)), tslFloat(64));
-      this.brilhoNode = tslAdd(tslColor('#fff6f7').mul(tslMul(especFino, tslFloat(1.15))), tslColor('#ff5577').mul(tslMul(forca, tslFloat(0.18))));
+      // verniz: um brilho largo e baixo (não um especular estreito) — é o que
+      // um objeto de borracha molhada faz ao pôr-do-sol, e não "cola a brilhar"
+      this.brilhoNode = tslColor('#ff8a92').mul(tslMul(forca, tslFloat(0.22)));
     } catch (err) {
       console.warn('auréola de profundidade indisponível:', err);
       this.glowMat = null;
@@ -616,15 +585,40 @@ export class BallView {
     this.hurtFlash = 1;
   }
 
-  /** pinta rim/underlight com a cor do bioma: a bola passa a pertencer ao cenário */
+  /**
+   * ENCAIXE NO MAPA — a bola deixa de ser uma imagem colada em cima do cenário.
+   *
+   * 1. A COR DA PELE é graduada com a atmosfera do bioma (multiply): num
+   *    cenário escuro a bola escurece com ele, em vez de ficar mais luminosa
+   *    que tudo o resto — era isso que a fazia "brilhar como adesivo".
+   * 2. O CONTORNO usa a cor de tinta do bioma, não preto puro.
+   * 3. A AURÉOLA fica mais fraca e do lado da luz, não a toda a volta.
+   * 4. A SOMBRA de contacto fica mais escura e mais larga (assenta no chão).
+   */
   setBiome(biome) {
     this.biome = biome || null;
     const accent = new THREE.Color(biome?.accent || '#ff9db4');
     const ground = new THREE.Color(biome?.terrain?.top || '#b06a4a');
-    this.rimMat.color.copy(accent).lerp(new THREE.Color('#ffffff'), 0.42);
+    const atmos = new THREE.Color(biome?.atmos?.color || '#2a2038');
+    const tinta = new THREE.Color(biome?.terrain?.outline || '#0a0e1c');
+
+    this.rimMat.color.copy(accent).lerp(new THREE.Color('#ffffff'), 0.30);
     this.underMat.color.copy(ground).lerp(new THREE.Color('#ffffff'), 0.5);
-    // a sombra da bola pega um resto da cor do mundo (não fica preto chapado)
-    this.bodyMat.emissive.copy(accent).multiplyScalar(0.16);
+
+    // 1) gradear a pele: 24% para a cor da atmosfera + 6% para o chão (rebote)
+    if (this.bodyMat) {
+      const grade = new THREE.Color('#ffffff'.replace('#ffffff', '#ffffff'));
+      grade.copy(new THREE.Color('#ffffff')).lerp(atmos, 0.24).lerp(ground, 0.06);
+      this.bodyMat.color.copy(grade);
+      this.bodyMat.emissive.copy(accent).multiplyScalar(0.10);
+    }
+    // 2) contorno com a tinta do bioma
+    if (this.outlineMat) this.outlineMat.color.copy(tinta);
+    // 3) auréola: mais fraca e quente (luz do céu, não néon)
+    if (this.glowMat) this.glowMat.opacity = 0.55;
+    // 4) sombra de contacto mais presente
+    if (this.shadowMat) this.shadowMat.opacity = 0.55;
+    if (this.shadowCoreMat) this.shadowCoreMat.opacity = 0.5;
     return this;
   }
 
