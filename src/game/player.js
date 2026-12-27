@@ -2,6 +2,7 @@
 // salto duplo, queda pesada e lançamento carregado (mira com o mouse).
 import { collide, overlapsRect } from './physics.js';
 import { feel } from './feel-profile.js';
+import { REFINO } from './refino.js';
 import { BallBody } from './ballbody.js';
 import { PLAYER_RADIUS } from './levelgen.js';
 
@@ -352,7 +353,13 @@ export class Player {
     if (crankGrab) this.jumpBuffer = 0;
     if (!this.climbing && this.jumpBuffer > 0 && canControl && !crankGrab) {
       if (this.onGround || this.coyote > 0) {
-        this.vy = JUMP * (1 + (this.jumpBonus || 0));
+        // SALTO SOBRE RAMPA: em piso horizontal isto vale 0 e o resultado é o
+        // mesmo de sempre. Inclinado, a bola já vinha a subir com a rampa —
+        // jogar essa subida fora era perder o impulso que o jogador construiu.
+        const apoioNy = (this.contacts && this.contacts.groundNy != null) ? this.contacts.groundNy : 1;
+        const apoioInclinado = Math.abs(apoioNy) < 0.96;
+        const subida = apoioInclinado && REFINO.jumpKeepRise > 0 ? Math.max(0, this.vy) * REFINO.jumpKeepRise : 0;
+        this.vy = JUMP * (1 + (this.jumpBonus || 0)) + subida;
         this.jumpsUsed = 1;
         this.jumpBuffer = 0;
         this.coyote = 0;
@@ -419,7 +426,11 @@ export class Player {
       // outro temperamento (ver src/game/feel-profile.js)
       const pf = this.feel || feel();
       const aBase = this.onGround ? ACCEL_GROUND : ACCEL_AIR * (this.airControl || 1);
-      const aMul = target !== 0 && Math.sign(target) === Math.sign(this.vx) ? pf.accel : pf.brake;
+      // no ar, empurrar CONTRA o movimento é mais fraco que empurrar A FAVOR:
+      // dá para corrigir e travar, mas o momento não se apaga instantaneamente
+      const contra = !this.onGround && target !== 0 && Math.sign(target) !== Math.sign(this.vx) && Math.abs(this.vx) > 1.5;
+      const aMul = (target !== 0 && Math.sign(target) === Math.sign(this.vx) ? pf.accel : pf.brake)
+        * (contra ? REFINO.airReverseMul : 1);
       const accel = aBase * aMul;
       this.vx += Math.max(-accel * dt, Math.min(accel * dt, target - this.vx));
     } else if (this.onGround && inclinado) {
