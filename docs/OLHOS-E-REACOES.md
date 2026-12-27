@@ -150,7 +150,10 @@ Tabela atual (18 eventos):
 - **Piscar irregular** (1.6–4.8 s, 22 % de piscada dupla) + **piscada trancada** em humores de olho
   fechado (dor, tonto, morto, piscadinha).
 - **Olhos semifechados ao correndo** (`speed > 5.6` → `blink 0.30`).
-- **Olhar** segue a mira e a velocidade; no ar acompanha a queda.
+- **Olhar segue o MOVIMENTO**: parado mira o alvo, correndo olha para onde vai
+  (`lead = min(1, speed/8.5)`) e, caindo, olha para baixo. Ver `docs/GAME-FEEL.md`.
+- **Inclinação pequena do rosto**: rola ±0.167 rad com a velocidade horizontal e faz pitch de até
+  0.19 rad na queda — o rosto vira junto com o corpo em vez de ficar colado de frente.
 - **Tremida da pupila** em nervoso, **espirais** em tonto, **lágrima** em dor, **gota** em nervoso,
   **faíscas** em feliz/combo.
 - **Achatada** acompanha o squash do corpo (`squashShift` mexe olho e boca juntos).

@@ -102,6 +102,12 @@ html, body {
   mix-blend-mode: multiply;
 }
 
+.fx-speed {
+  width: 100%;
+  height: 100%;
+  opacity: 0.95;
+}
+
 .fx-flash {
   opacity: 0;
   background: #fff;
@@ -595,6 +601,7 @@ kbd {
   white-space: nowrap;
 }
 .floater.bad { color: #ff7d92; }
+.floater.good { color: #ffe08a; }
 @keyframes floatUp {
   0% { opacity: 0; margin-top: 6px; }
   18% { opacity: 1; }

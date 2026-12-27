@@ -199,10 +199,47 @@ export class BallView {
     this.tilt = 0;
     this.spinAngle = 0;
     this.hurtFlash = 0;
+
+    // ROSTO: para onde ele olha e quanto inclina
+    this.faceRoll = 0;
+    this.facePitch = 0;
+    this.lookLead = 0;
+
+    // GHOSTING / AFTERIMAGE TRAIL: rastros da bola em alta velocidade
+    this.trailOn = true;
+    this.ghosts = [];
+    this.ghostCd = 0;
+    this.ghostGeo = new THREE.SphereGeometry(radius * 0.98, 14, 10);
+    for (let i = 0; i < 5; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#ff4d63'),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(this.ghostGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      scene.add(mesh);
+      this.ghosts.push({ mesh, mat, life: 0 });
+    }
   }
 
+  /** desliga/liga os rastros (usado pela qualidade adaptativa) */
+  setTrail(on) {
+    this.trailOn = !!on;
+    if (!on) for (const gh of this.ghosts) { gh.life = 0; gh.mesh.visible = false; }
+  }
+
+  /**
+   * Deformação elástica. O valor entra como DESLOCAMENTO (não só velocidade):
+   * com a mola antiga um "squash(0.34)" mal chegava a 2 % de achatamento — o
+   * efeito existia no código e não existia na tela.
+   */
   squash(amount) {
-    this.sqV += amount;
+    this.sq = Math.max(-0.45, Math.min(0.55, this.sq + amount));
+    this.sqV += amount * 4.5;
   }
 
   setExpression(name) {
@@ -239,8 +276,11 @@ export class BallView {
     this.sqV += (-this.sq * k - this.sqV * damp) * dt;
     this.sq += this.sqV * dt;
     this.sq = Math.max(-0.42, Math.min(0.5, this.sq));
-    const sy = 1 + this.sq;
-    const sxz = 1 / Math.sqrt(Math.max(0.4, sy));
+    // squish clássico: sq>0 = ACHATADA (largo e baixo), sq<0 = ESTICADA
+    // (antes estava invertido: a bola ficava alta na aterragem e baixa no salto)
+    const wind = p.charging ? (p.charge || 0) * 0.12 : 0; // fica "enrolada" carregando
+    const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6));
+    const sxz = 1 / Math.sqrt(sy);
     g.scale.set(sxz, sy, sxz);
 
     // ---- modo tapa: o arco aparece e varre dentro do limite de graus ----
@@ -269,12 +309,21 @@ export class BallView {
     this.body.rotation.z = this.spinAngle * 0.4;
 
     // ---- ROSTO CONTÍNUO: controlador de emoção + pintor em canvas ----
+    // OS OLHOS SEGUEM A DIREÇÃO DO MOVIMENTO: normaliza a velocidade, mistura
+    // com a mira (parado o olho vai na mira) e deixa o olho "adiantar" o corpo.
+    const sp = Math.hypot(p.vx || 0, p.vy || 0);
+    const lead = Math.min(1, sp / 8.5);
+    this.lookLead = lead;
+    const mvx = sp > 0.5 ? (p.vx || 0) / sp : 0;
+    const mvy = sp > 0.5 ? (p.vy || 0) / sp : 0;
+    const lookX = mvx * lead + (p.aimX ?? 0) * (1 - lead) * 0.9;
+    const lookY = mvy * lead * 0.9 + (p.aimY ?? 0) * (1 - lead) * 0.65;
     this.face.set(p.expression || 'normal', p.exprPri || 2);
     const faceState = this.face.update(dt, {
-      speed: p.speed ?? Math.hypot(p.vx, p.vy),
+      speed: p.speed ?? sp,
       grounded: p.onGround || p.grounded || false,
-      lookX: (p.aimX ?? 0) * 0.8 + (p.vx || 0) * 0.08,
-      lookY: (p.aimY ?? 0) * 0.7 + (p.vy || 0) * 0.04,
+      lookX,
+      lookY,
       squash: this.sq,
     });
     if (this.facePaint.draw(faceState)) this.faceTex.needsUpdate = true;
@@ -289,7 +338,14 @@ export class BallView {
     this.exprPop = Math.max(0, this.exprPop - dt * 4.2);
     const pop = 1 + Math.sin(this.exprPop * Math.PI) * 0.06;
     this.eyeMesh.scale.set(pop, pop, 1);
-    this.eyeMesh.rotation.z = -this.tilt * 0.55;
+    // INCLINAÇÃO PEQUENA DO ROSTO: rola com a velocidade horizontal e "olha
+    // para baixo" na queda / "para cima" na subida (pitch suave, nunca brusco)
+    const rollTarget = THREE.MathUtils.clamp(-(p.vx || 0) * 0.022, -0.26, 0.26);
+    const pitchTarget = THREE.MathUtils.clamp(-(p.vy || 0) * 0.012, -0.2, 0.2);
+    this.faceRoll += (rollTarget - this.faceRoll) * Math.min(1, dt * 8);
+    this.facePitch += (pitchTarget - this.facePitch) * Math.min(1, dt * 6);
+    this.eyeMesh.rotation.z = this.faceRoll - this.tilt * 0.25;
+    this.eyeMesh.rotation.x = this.facePitch;
     if (this.eyeShake > 0) {
       this.eyeShake = Math.max(0, this.eyeShake - dt * 2.4);
       const sh = this.eyeShake * 0.02;
@@ -317,6 +373,30 @@ export class BallView {
       this.bodyMat.color.set('#e11d3c');
     }
 
+    // ---- rastro (ghosting) quando a bola voa ou corre muito ----
+    this.ghostCd = Math.max(0, this.ghostCd - dt);
+    const fast = sp > 11 || p.thrown || (p.launchT || 0) > 0;
+    if (this.trailOn && fast && this.ghostCd <= 0) {
+      this.ghostCd = 0.028;
+      const gh = this.ghosts.find((q) => q.life <= 0) || this.ghosts[0];
+      gh.life = 0.26;
+      gh.mesh.visible = true;
+      gh.mesh.position.set(p.x, p.y, 0.42);
+      gh.mesh.scale.set(g.scale.x, g.scale.y, 1);
+    }
+    for (const gh of this.ghosts) {
+      if (gh.life <= 0) continue;
+      gh.life -= dt;
+      if (gh.life <= 0) {
+        gh.mesh.visible = false;
+        gh.mat.opacity = 0;
+        continue;
+      }
+      const k = gh.life / 0.26;
+      gh.mat.opacity = 0.3 * k * k;
+      gh.mesh.scale.multiplyScalar(1 - dt * 0.6);
+    }
+
     // ---- sombra de contato ----
     const groundY = p.groundY ?? p.y - 1;
     const h = Math.max(0, p.y - groundY);
@@ -333,10 +413,13 @@ export class BallView {
   setVisible(v) {
     this.group.visible = v;
     this.shadow.visible = v;
+    if (!v) for (const gh of this.ghosts) { gh.life = 0; gh.mesh.visible = false; }
   }
 
   dispose() {
     this.scene.remove(this.group);
     this.scene.remove(this.shadow);
+    for (const gh of this.ghosts) this.scene.remove(gh.mesh);
+    this.ghostGeo?.dispose?.();
   }
 }

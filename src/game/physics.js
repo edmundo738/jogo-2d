@@ -43,6 +43,7 @@ export function collide(body, solids, dt, contacts = {}) {
   contacts.wall = 0;
   contacts.groundSolid = null;
   contacts.wallSolid = null;
+  contacts.ceilingSolid = null;
   contacts.impact = 0;
 
   const r = body.r;
@@ -106,6 +107,7 @@ export function collide(body, solids, dt, contacts = {}) {
         if (body.vy > 0) {
           body.y = s.y - r;
           contacts.ceiling = true;
+          contacts.ceilingSolid = s;
         } else if (body.vy < 0) {
           body.y = s.y + s.h + r;
           contacts.ground = true;
@@ -117,6 +119,7 @@ export function collide(body, solids, dt, contacts = {}) {
           if (penTop < penBottom) {
             body.y -= penTop;
             contacts.ceiling = true;
+            contacts.ceilingSolid = s;
           } else {
             body.y += penBottom;
             contacts.ground = true;

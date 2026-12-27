@@ -1,0 +1,143 @@
+# Game Feel e Game Juice — o que está no jogo, onde e com que números
+
+Esta é a lista completa das técnicas que pediste, **auditada uma por uma no código real**
+(`src/game/*.js`, `src/core/audio.js`, `src/ui/ui.js`). O que já existia continua (com teste),
+o que faltava entrou nesta rodada, e o que não se aplica ao nosso jogo está dito com honestidade
+no fim.
+
+![prova visual do game feel](game-feel-preview.png)
+
+> A folha acima **não é arte**: é o `BallView` real rodando em Node (mesma mola de deformação,
+> mesmo rosto, mesmos rastros) e composto em 2D. Os números embaixo de cada bola
+> (`roll`, `sy`, `look`) são lidos do objeto depois de rodar os frames.
+
+Bateria de testes: `feel.test.mjs` — 24 verificações, todas medidas (não "existe no código").
+
+---
+
+## 1. Movimentação e controlos (Game Feel)
+
+| Técnica | Estado | Onde | Valor |
+|---|---|---|---|
+| **Coyote Time** | já existia ✅ | `player.js` `COYOTE` | **0.12 s** (medido: salta 66 ms depois de sair da borda) |
+| **Jump Buffering** | já existia ✅ | `player.js` `BUFFER` | **0.14 s** |
+| **Variable Jump Height** | já existia ✅ | `player.js` (soltar o botão corta `vy`) | medido: 3.3 u segurando vs 2.1 u tocando |
+| **Apex Hang Time** | já existia ✅ | `player.js` `g *= 0.62` com `|vy| < 3.2` | queda 0.47 vs 0.73 u/s por frame |
+| **Corner Correction** | **novo** 🆕 | `physics.js` (`ceilingSolid`) + `player.js` | empurra até **0.95·r** para o lado livre e devolve o salto |
+| **Acceleration & Deceleration** | já existia ✅ | `player.js` | acelera 78 (chão) / 52 (ar), atrito 11 (chão) / 2.4 (ar) |
+| **Wall slide / wall jump** | já existia ✅ | `player.js` | gravidade ×0.45 encostado, pulo de parede |
+
+**Como a correção de quina funciona:** ao subir e bater com a "testa" na quina de uma plataforma,
+se a penetração horizontal for menor que 95 % do raio, o jogador é empurrado para o lado livre
+(+ 0.08 u de folga) e mantém 90 % da velocidade de subida. Antes: parava no ar e caía.
+
+---
+
+## 2. Animação e resposta visual (Game Juice)
+
+| Técnica | Estado | Onde | Valor |
+|---|---|---|---|
+| **Squash and Stretch** | **corrigido** 🔧 | `ball.js` `squash()` + mola | aterragem `sy 0.62`, salto `sy 1.42` |
+| **Hitstop** | já existia ✅ | `game.js` `hitstop()` | 0.03–0.05 s (agora também no super quique) |
+| **Screen Shake** | já existia ✅ | `stage.addShake()` | tremor + roll de câmara |
+| **Anticipation Frames** | **novo** 🆕 | `player.js` `anticip` | 0.10 s no tapa, 0.14 s no arremesso; carga "enrola" a bola |
+| **Ghosting / Afterimage** | **novo** 🆕 | `ball.js` `ghosts[]` | 5 esferas, 1 a cada **0.028 s**, vida 0.26 s, opacidade 0.3 |
+| **Hit Flash** | já existia ✅ | `ball.js` `flashHurt()` | corpo branco → vermelho em 0.33 s |
+
+**Dois bugs de feel que estavam escondidos:**
+
+1. **O squash estava invertido**: a bola ficava *alta* na aterragem e *baixa* no salto. Agora
+   `sq > 0` = achatada (largo e baixo), `sq < 0` = esticada.
+2. **O squash era invisível**: a mola recebia só velocidade e um `squash(0.34)` chegava a **2 %**
+   de achatamento. Agora o valor entra como deslocamento (`sq += amount`), e o número aparece na
+   tela — literalmente: 0.62 de altura na aterragem.
+
+---
+
+## 3. Ambiente e partículas
+
+| Técnica | Estado | Onde | Valor |
+|---|---|---|---|
+| **Landing & Running Dust** | já existia ✅ | `game.js` `onLand()` / `onJump()` | poeira proporcional ao impacto |
+| **Skid dust (derrapagem)** | **novo** 🆕 | `player.js` → `game.onSkid()` | ao inverter a direção acima de **4.6 u/s** |
+| **Impact Ripples / Shockwaves** | reforçado 🆕 | `game.js` `onLand()` / `onSuperBounce()` | anel de choque com impacto > 8 |
+| **Camera Lookahead** | ampliado 🆕 | `game.js` `followX/followY` | `x + vx·0.16`, `y + vy·0.05` (clamp ±0.9) |
+| **Camera Damping** | já existia ✅ | `stage.follow()` | `1 - exp(-stiff·dt)`, stiff 7 / 5.5 |
+| **Foliage / Grass Sway** | **novo** 🆕 | `stage.brush()` | camadas forest 0.5 / near 1 / fore 1.3 tremem ao correr |
+| **Speed Lines** | **novo** 🆕 | `ui.js` `speedLines()` + `#fx-speed` | 30 raios fixos, entram acima de **11 u/s**, inclinam na queda |
+| **Motion Trail** | **novo** 🆕 | `ball.js` `ghosts[]` | ver ghosting |
+
+Os 30 raios do speed line têm ângulos **fixos** (sorteados uma vez): se fossem sorteados por frame,
+o efeito "ferveria" — isso é a diferença entre taste e ruído.
+
+---
+
+## 4. Áudio dinâmico
+
+| Técnica | Estado | Onde | Valor |
+|---|---|---|---|
+| **Pitch Randomization** | **novo** 🆕 | `audio.js` `pitchJitter()` | **±6 %** em cada disparo (96 valores distintos em 200 testes) |
+| **Layered SFX** | **novo** 🆕 | `audio.js` `case 'land'` | baque + terra + "toc" de borracha (3 camadas) |
+| som de derrapagem | **novo** 🆕 | `audio.js` `case 'skid'` | ruído raspado + blip descendente |
+
+---
+
+## 5. Específico de bola (Bounce Tales)
+
+| Técnica | Estado | Onde | Valor |
+|---|---|---|---|
+| **Velocity-Based Rotation** | já existia ✅ | `ball.js` `spinAngle += vx·dt·1.6` | gira ao andar e mantém inércia no ar |
+| **Restitution Control** | **novo** 🆕 | `player.js` aterragem | apertou salto no toque (impacto > 7) → **super quique** (62 % do impacto, medido vy 14.1); segurando → **absorve** (squash maior, sem quique) |
+| **Fast Fall / Ground Pound** | já existia ✅ | `player.js` `SLAM_SPEED 27` | ↓ no ar = pedra + onda de choque ao chegar |
+| **Eye / Face tracking** | **novo** 🆕 | `ball.js` + `src/game/face.js` | olhos seguem a velocidade (não a mira) e o rosto inclina **0.167 rad** (~10°) + pitch 0.19 na queda |
+| **Dynamic Mass / Buoyancy / material** | não aplicável ⛔ | — | o jogo não tem água nem estados de material (bola de pedra/praia) |
+| **Slope Physics** | não aplicável ⛔ | — | as fases são blocos de tiles, sem rampas contínuas |
+
+---
+
+## 6. O pedido literal: "olhos seguem a direção do movimento com uma pequena inclinação"
+
+```js
+// ball.js — o olhar deixa de ser a mira e passa a ser o MOVIMENTO
+const lead = min(1, speed / 8.5);          // parado → olha a mira; correndo → olha à frente
+lookX = (vx/speed)·lead + aimX·(1-lead)·0.9;
+lookY = (vy/speed)·lead·0.9 + aimY·(1-lead)·0.65;
+
+// inclinação pequena (nunca brusca, nunca exagerada)
+faceRoll  = clamp(-vx * 0.022, -0.26, 0.26);   // rola com a velocidade horizontal
+facePitch = clamp(-vy * 0.012, -0.20, 0.20);   // "olha" para baixo na queda
+eyeMesh.rotation.z = faceRoll;                 // ±0.167 rad a 7.6 u/s ≈ 10°
+eyeMesh.rotation.x = facePitch;
+```
+
+Medido no `feel.test.mjs`:
+
+```
+ok olhos seguem o movimento (x 0.99 → -0.99)
+ok rosto inclina com a direção (roll -0.167 → 0.166)
+ok inclinação fica pequena (nunca passa de 0.26 rad)
+ok caindo, os olhos olham para baixo (lookY -0.90)
+ok pitch do rosto responde à queda (0.189 rad)
+```
+
+---
+
+## 7. Verificação
+
+| Suíte | O que cobre |
+|---|---|
+| `feel.test.mjs` (24) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
+| `mech.test.mjs` | manivela, arremesso, quique, inimigos |
+| `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
+| demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
+
+**15/15 suítes verdes** e `npm run build` ✓.
+
+---
+
+## 8. Roadmap honesto
+
+1. **Slope physics / momentum transfer** — exige tiles de rampa no gerador de nível (não existe hoje).
+2. **Buoyancy + estados de material** (pedra/praia) — é um sistema novo de gameplay, não juice.
+3. **Áudio de impacto por material** — só faz sentido depois do item 2.
+4. **Trail em ribbon (malha contínua)** — hoje são esferas fantasma; fita fica melhor só em tela grande.

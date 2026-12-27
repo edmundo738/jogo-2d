@@ -89,6 +89,12 @@ export class Player {
     this.lastGroundY = y;
     this.groundY = y - 1;
     this.landSquash = 0;
+    // game feel
+    this.anticip = 0;        // wind-up visual antes de ação forte
+    this.cornerKick = 0;     // subiu raspando a quina e foi corrigido
+    this.skidT = 0;          // poeira de derrapagem (cooldown)
+    this.superBounceT = 0;   // quique ganho ao apertar salto na aterragem
+    this.turnDir = 0;
   }
 
   setExpression(name, time = 0.4, pri = 1) {
@@ -139,6 +145,7 @@ export class Player {
     this.charging = false;
     this.charge = 0;
     this.chargeCd = 0.22;
+    this.anticip = 0.14;     // estica na hora do disparo (o wind-up foi a carga)
     this.setExpression('focus', 0.6);
     this.ctx.onLaunch(this, aimDir, p);
   }
@@ -174,6 +181,10 @@ export class Player {
     this.tapaT = Math.max(0, this.tapaT - dt);
     this.flightT = Math.max(0, (this.flightT || 0) - dt);
     this.reactCooldown = Math.max(0, (this.reactCooldown || 0) - dt);
+    this.anticip = Math.max(0, this.anticip - dt);
+    this.skidT = Math.max(0, this.skidT - dt);
+    this.cornerKick = Math.max(0, this.cornerKick - dt * 4);
+    this.superBounceT = Math.max(0, this.superBounceT - dt);
     if (this.thrown) {
       this.thrownT = (this.thrownT || 0) + dt;
       if (this.thrownT > 2.2) this.endThrow(true);
@@ -193,6 +204,7 @@ export class Player {
       this.tapaSide = Math.sign(this.aimX) || Math.sign(this.vx) || 1;
       this.tapaT = this.TAPA_SWING;
       this.tapaCd = 0.42;
+      this.anticip = 0.1;    // estica na direção do golpe
       // empurrão: no chão desliza, no ar vira mini-dash, e se estiver voando redireciona
       if (this.thrown) {
         const sp = Math.max(14, this.speed);
@@ -360,6 +372,15 @@ export class Player {
       // bola em voo: mantém a inércia (só um arrasto suave); direção se muda com o TAPA
       this.vx *= Math.pow(0.55, dt);
     } else if (dirX !== 0) {
+      // derrapagem: inverter a direção em velocidade levanta poeira (game taste)
+      if (
+        this.onGround && this.skidT <= 0 && Math.abs(this.vx) > 4.6 &&
+        Math.sign(this.vx) !== 0 && Math.sign(this.vx) !== Math.sign(dirX)
+      ) {
+        this.skidT = 0.26;
+        this.turnDir = Math.sign(dirX);
+        if (ctx.onSkid) ctx.onSkid(this, Math.sign(dirX));
+      }
       const accel = this.onGround ? ACCEL_GROUND : ACCEL_AIR * (this.airControl || 1);
       this.vx += Math.max(-accel * dt, Math.min(accel * dt, target - this.vx));
     } else {
@@ -394,7 +415,24 @@ export class Player {
     const wasGround = this.onGround;
     const prevVy = this.vy;
     if (!this.climbing) {
+      const preVy = this.vy;
       collide(this, level.activeSolids, dt, this.contacts);
+      // CORNER CORRECTION: subir raspando a quina de uma plataforma empurra a
+      // bola para o lado livre e devolve o salto (evita "bati com a testa e caí")
+      const ceil = this.contacts.ceilingSolid;
+      if (this.contacts.ceiling && ceil && preVy > 0 && !this.thrown) {
+        const penLeft = this.x + this.r - ceil.x;
+        const penRight = ceil.x + ceil.w - (this.x - this.r);
+        const pen = Math.min(penLeft, penRight);
+        if (pen > 0 && pen < this.r * 0.95) {
+          const side = penLeft < penRight ? -1 : 1;
+          this.x += side * (pen + 0.08);
+          this.vy = preVy * 0.9;
+          this.contacts.ceiling = false;
+          this.cornerKick = 1;
+          if (ctx.onCornerCorrect) ctx.onCornerCorrect(this, side);
+        }
+      }
       this.onGround = this.contacts.ground;
       this.groundSolid = this.contacts.groundSolid;
       if (this.contacts.wall !== 0) {
@@ -436,9 +474,25 @@ export class Player {
     }
 
     if (this.onGround) {
+      const impact = Math.abs(prevVy);
+      // RESTITUTION CONTROL: apertar salto no instante da aterragem dá um
+      // super quique; segurar sem apertar absorve (squash maior, sem quique).
+      const canBounce =
+        !wasGround && !this.thrown && impact > 7 && this.jumpBuffer > 0 && this.vy <= 0.001;
+      const absorbed = !wasGround && jumpHeld && !canBounce && impact > 9;
       this.coyote = COYOTE + (this.coyoteBonus || 0);
       this.jumpsUsed = 0;
-      if (!wasGround) ctx.onLand(this, prevVy);
+      if (!wasGround) ctx.onLand(this, prevVy, { canBounce, absorbed, impact });
+      if (canBounce) {
+        this.vy = Math.min(impact * 0.62, JUMP * 0.98);
+        this.onGround = false;
+        this.jumpBuffer = 0;
+        this.jumpsUsed = 1;
+        this.superBounceT = 0.3;
+        this.react('launch');
+        ctx.sfx('jump');
+        if (ctx.onSuperBounce) ctx.onSuperBounce(this, impact);
+      }
       this.lastGroundY = this.y;
     } else {
       this.coyote = Math.max(0, this.coyote - dt);

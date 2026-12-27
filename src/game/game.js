@@ -374,6 +374,8 @@ export class Game {
     this.clock += dt;
     this.updateAim(dt);
     const mode = this.mode;
+    // fora do jogo as speed lines desaparecem (senão congelam no ecrã)
+    if (mode !== 'play') this.ui.speedLines(0, 0);
 
     if (mode === 'title') {
       const t = this.clock;
@@ -420,12 +422,24 @@ export class Game {
       }
       this.ambient(dt);
       this.particles.update(dt);
+      // SPEED LINES: listras nas bordas quando a bola dispara
+      const spd = Math.hypot(this.player.vx, this.player.vy);
+      this.ui.speedLines(THREE.MathUtils.clamp((spd - 11) / 13, 0, 1), this.player.vy);
+      // arrancar folhas/relva ao correr (foliage sway)
+      if (this.player.onGround && Math.abs(this.player.vx) > 4.5) {
+        this.brushT = (this.brushT || 0) - dt;
+        if (this.brushT <= 0) {
+          this.brushT = 0.12;
+          this.stage.brush(0.5);
+        }
+      }
       const followX = this.player.x + this.player.vx * 0.16;
+      const followY = this.player.y + THREE.MathUtils.clamp(this.player.vy * 0.05, -0.9, 0.9);
       const clampX = [this.stage.viewW / 2 - 4, this.level.width - this.stage.viewW / 2 + 4];
       const b = this.level.bounds;
       const halfH = this.stage.viewH / 2;
       const clampY = [b.minY + halfH * 0.55, Math.max(b.minY + halfH * 0.55, b.maxY - halfH * 0.5)];
-      this.stage.follow(followX, this.player.y, dt, { offsetY: 1.15, clampX, clampY });
+      this.stage.follow(followX, followY, dt, { offsetY: 1.15, clampX, clampY });
       this.updateAimDots();
       this.ball.update(dt, this.playerFrame());
       this.ui.tickHint(dt);
@@ -470,6 +484,12 @@ export class Game {
       charge: p.charge,
       aimX: p.aimX,
       aimY: p.aimY,
+      speed: p.speed,
+      onGround: p.onGround,
+      anticip: p.anticip,
+      thrown: p.thrown,
+      launchT: p.launchT,
+      superBounce: p.superBounceT,
       groundY: p.groundY,
       invuln: p.invuln,
       tapaT: p.tapaT,
@@ -574,10 +594,11 @@ export class Game {
     });
   }
 
-  onLand(p, impact) {
+  onLand(p, impact, flags = {}) {
     const strength = Math.min(1, Math.abs(impact) / 26);
     p.react(strength > 0.5 ? 'landHard' : 'land');
-    this.ball.squash(0.16 + strength * 0.22);
+    // absorver (segurando salto) achata mais; super quique já estica
+    this.ball.squash(flags.canBounce ? -0.18 : 0.16 + strength * 0.22 + (flags.absorbed ? 0.12 : 0));
     if (Math.abs(impact) > 8) {
       audio.sfx('land');
       this.particles.burst('dust', p.x, p.y - p.r, 4 + Math.round(strength * 10), {
@@ -587,12 +608,57 @@ export class Game {
         grav: 3.4,
         directionless: true,
       });
-      if (strength > 0.55) this.stage.addShake(strength * 0.3);
+      if (strength > 0.55) {
+        this.stage.addShake(strength * 0.3);
+        // IMPACT RIPPLE: anel de choque no ponto exato do impacto
+        this.particles.ring(p.x, p.y - p.r, 1.6 + strength * 2.4, this.level.biome.accent, 0.26 + strength * 0.2);
+      }
     }
     if (p.slam) {
       this.slamImpact(p);
       p.slam = false;
     }
+  }
+
+  /** RESTITUTION: apertou salto no instante da aterragem → quique ganho */
+  onSuperBounce(p, impact) {
+    const strength = Math.min(1, impact / 26);
+    this.stage.addShake(0.18 + strength * 0.2);
+    this.hitstop(0.03);
+    this.particles.ring(p.x, p.y - p.r, 2.2 + strength * 2, this.level.biome.accent, 0.4);
+    this.particles.burst('dust', p.x, p.y - p.r, 10 + Math.round(strength * 8), {
+      color: this.level.biome.metal.light,
+      spread: 3.4,
+      life: 0.4,
+      grav: 3,
+      directionless: true,
+    });
+    const sc = this.stage.worldToScreen(p.x, p.y + 1.2);
+    this.ui.floater('QUIQUE!', sc.x, sc.y, 'good');
+  }
+
+  /** DERRAPAGEM: inverteu a direção em velocidade → poeira para trás */
+  onSkid(p, dir) {
+    this.particles.burst('dust', p.x - dir * 0.3, p.y - p.r + 0.12, 6, {
+      color: this.level.biome.terrain.top,
+      spread: 1.6,
+      life: 0.34,
+      grav: 2.6,
+      directionless: true,
+    });
+    this.ball.squash(0.12);
+    audio.sfx('skid');
+  }
+
+  /** CORNER CORRECTION: raspou a quina e o jogo empurrou para o lado livre */
+  onCornerCorrect(p, side) {
+    this.particles.burst('spark', p.x + side * (p.r + 0.1), p.y + p.r * 0.6, 5, {
+      color: this.level.biome.metal.light,
+      spread: 1.8,
+      life: 0.24,
+      directionless: true,
+    });
+    this.ball.squash(-0.12);
   }
 
   slamImpact(p) {
@@ -719,7 +785,10 @@ export class Game {
     q.quality = n;
     if (n >= 1 && this.stage?.renderer?.setPixelRatio) this.stage.renderer.setPixelRatio(1);
     if (n >= 2 && this.ball?.shell) this.ball.shell.visible = false;
-    if (n >= 3) this.lowFx = true;
+    if (n >= 3) {
+      this.lowFx = true;
+      this.ball?.setTrail?.(false);
+    }
     console.info(`qualidade ${n} (frame ${q.ema.toFixed(1)} ms)`);
   }
 
@@ -751,6 +820,7 @@ export class Game {
 
   onLaunch(p, dir, power) {
     audio.sfx('launch');
+    this.ball.squash(-0.28);   // estica no disparo (o wind-up foi a carga)
     this.stage.addShake(0.22);
     this.particles.ring(p.x, p.y, 2.6, this.level.biome.accent, 0.32);
     this.particles.burst('spark', p.x - dir.x * 0.4, p.y - dir.y * 0.4, 16, {
@@ -836,7 +906,7 @@ export class Game {
   onTapa(p, side = 1) {
     audio.sfx('tapa');
     this.stage.addShake(0.16);
-    this.ball.squash(0.16);
+    this.ball.squash(-0.16);   // estica na direção do golpe
     const ARC_R = 2.25;
     const ARC_MAX = (68 * Math.PI) / 180; // limite de graus do golpe
     const base = side > 0 ? 0 : Math.PI;

@@ -15,6 +15,7 @@ export class UI {
     this.lastHeartCount = -1;
     this.buildHud();
     this.buildTouch();
+    this.buildSpeedLines();
   }
 
   /* ---------------------------------- HUD ---------------------------------- */
@@ -195,6 +196,77 @@ export class UI {
     el.style.top = `${y}px`;
     this.floats.appendChild(el);
     setTimeout(() => el.remove(), 950);
+  }
+
+  /* ------------------------------- speed lines ------------------------------- */
+
+  /** listras radiais nas bordas do ecrã (efeito de velocidade) */
+  buildSpeedLines() {
+    const el = typeof document !== 'undefined' ? document.getElementById('fx-speed') : null;
+    this.speedEl = el && el.getContext ? el : null;
+    this.speedK = 0;
+    this.speedT = 0;
+    if (!this.speedEl) return;
+    this.speedCtx = this.speedEl.getContext('2d');
+    // ângulos fixos: se sortear a cada frame, o efeito "ferve" (taste ruim)
+    this.speedRays = [];
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * Math.PI * 2 + (i % 2 ? 0.08 : -0.05);
+      this.speedRays.push({ a, r: 0.52 + ((i * 37) % 100) / 150, len: 0.1 + ((i * 53) % 100) / 260 });
+    }
+    this.resizeSpeedLines();
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('resize', () => this.resizeSpeedLines());
+    }
+  }
+
+  resizeSpeedLines() {
+    if (!this.speedEl) return;
+    const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+    const w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+    const h = (typeof window !== 'undefined' && window.innerHeight) || 720;
+    this.speedEl.width = Math.round(w * dpr);
+    this.speedEl.height = Math.round(h * dpr);
+    this.speedDpr = dpr;
+  }
+
+  /**
+   * k = 0..1 (intensidade). vy inclina as listras: caindo rápido, elas sobem.
+   * Chamado a cada frame; desenha no canvas de overlay (barato).
+   */
+  speedLines(k = 0, vy = 0) {
+    if (!this.speedEl) return;
+    this.speedK = Math.max(k, this.speedK * 0.88);
+    const g = this.speedCtx;
+    const W = this.speedEl.width;
+    const H = this.speedEl.height;
+    g.clearRect(0, 0, W, H);
+    const inten = this.speedK;
+    if (inten < 0.03) return;
+    this.speedT += 0.016;
+    const cx = W / 2;
+    const cy = H / 2;
+    const R = Math.hypot(W, H) * 0.5;
+    const tilt = Math.max(-0.45, Math.min(0.45, -vy * 0.03));
+    g.save();
+    g.translate(cx, cy);
+    g.rotate(tilt);
+    g.lineCap = 'round';
+    for (let i = 0; i < this.speedRays.length; i++) {
+      const ray = this.speedRays[i];
+      const pulse = 0.65 + 0.35 * Math.sin(this.speedT * 9 + i * 1.7);
+      const a = inten * 0.5 * pulse;
+      if (a < 0.02) continue;
+      const r0 = R * ray.r;
+      const r1 = r0 + R * ray.len * (0.7 + inten * 1.5);
+      g.strokeStyle = `rgba(255, 244, 224, ${a.toFixed(3)})`;
+      g.lineWidth = (1 + inten * 2.2) * (this.speedDpr || 1);
+      g.beginPath();
+      g.moveTo(Math.cos(ray.a) * r0, Math.sin(ray.a) * r0);
+      g.lineTo(Math.cos(ray.a) * r1, Math.sin(ray.a) * r1);
+      g.stroke();
+    }
+    g.restore();
   }
 
   flash(strength = 0.55) {

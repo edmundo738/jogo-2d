@@ -27,6 +27,10 @@ export class Stage {
     this.target = { x: 0, y: 2 };
     this.shakeAmt = 0;
     this.shakeT = 0;
+    // empurrão da vegetação (foliage sway) quando a bola passa correndo
+    this.brushV = 0;
+    this.brushT = 0;
+    this.brushX = 0;
     this.time = 0;
     this.pan = null;
     this.freeze = false;
@@ -368,7 +372,8 @@ export class Stage {
       l.mesh.position.x = cam.x;
       l.mesh.position.y = cam.y;
       const drift = (l.drift || 0) * this.time * 0.35;
-      l.tex.offset.x = (cam.x * f * (l.repeatX || 1)) / l.planeW + drift;
+      const brushW = l.key === 'forest' ? 0.5 : l.key === 'near' ? 1 : l.key === 'fore' ? 1.3 : 0;
+      l.tex.offset.x = (cam.x * f * (l.repeatX || 1)) / l.planeW + drift + this.brushX * brushW;
       const sway = l.swayY ? Math.sin(this.time * 0.07 + (l.phase || 0)) * l.swayY : 0;
       l.tex.offset.y = (cam.y * f) / l.planeH + sway;
     }
@@ -412,6 +417,11 @@ export class Stage {
     this.applyCamera();
   }
 
+  /** FOLIAGE SWAY: a vegetação das camadas próximas balança quando a bola raspa */
+  brush(amount = 1) {
+    this.brushV = Math.min(3, this.brushV + amount);
+  }
+
   addShake(amount) {
     this.shakeAmt = Math.min(1.4, this.shakeAmt + amount);
   }
@@ -435,6 +445,9 @@ export class Stage {
     this.time += dt;
     this.shakeT += dt;
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 3.2);
+    this.brushT += dt;
+    this.brushV = Math.max(0, this.brushV - dt * 4.5);
+    this.brushX = Math.sin(this.brushT * 21) * this.brushV * 0.006;
     if (this.pan) {
       const p = this.pan;
       p.t += dt;

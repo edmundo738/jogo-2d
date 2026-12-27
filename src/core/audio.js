@@ -170,11 +170,24 @@ export class AudioEngine {
     src.stop(time + dur + 0.02);
   }
 
+  /**
+   * PITCH RANDOMIZATION: cada disparo de som sai com um tom ligeiramente
+   * diferente (±6%), como nos jogos de plataforma clássicos. Sem isso o
+   * mesmo 'jump' 40 vezes seguidas soa a bug.
+   */
+  pitchJitter() {
+    return 0.94 + Math.random() * 0.12;
+  }
+
   sfx(name, opts = {}) {
     if (!this.ready || this.muted) return;
     const t = this.ctx.currentTime + 0.005;
     const ctx = this.ctx;
-    const blip = (freq, dur, type, gain, glideTo, detune = 0) => {
+    const jit = opts.pitch ?? this.pitchJitter();
+    this.lastPitch = jit;
+    const blip = (freq0, dur, type, gain, glideTo0, detune = 0) => {
+      const freq = freq0 * jit;
+      const glideTo = glideTo0 ? glideTo0 * jit : 0;
       const osc = ctx.createOscillator();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, t);
@@ -190,7 +203,8 @@ export class AudioEngine {
       osc.start(t);
       osc.stop(t + dur + 0.03);
     };
-    const noise = (dur, gain, hz, q = 1) => {
+    const noise = (dur, gain, hz0, q = 1) => {
+      const hz = hz0 * jit;
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuf;
       const f = ctx.createBiquadFilter();
@@ -218,8 +232,11 @@ export class AudioEngine {
         noise(0.1, 0.03, 2600);
         break;
       case 'land':
+        // layered: corpo (baque) + terra (ruído) + um "toc" de borracha
         blip(120, 0.12, 'sine', 0.16, 60);
         noise(0.1, 0.06, 420, 0.7);
+        noise(0.06, 0.035, 1500, 1.6);
+        blip(220, 0.07, 'triangle', 0.05, 150, 1);
         break;
       case 'coin':
         blip(1180, 0.07, 'square', 0.07);
@@ -280,6 +297,10 @@ export class AudioEngine {
       case 'hurtEnemy':
         noise(0.14, 0.1, 900, 0.7);
         blip(380, 0.12, 'square', 0.07, 160);
+        break;
+      case 'skid':
+        noise(0.12, 0.07, 900, 0.8);
+        blip(300, 0.09, 'triangle', 0.05, 180, 2);
         break;
       case 'ui':
         this.sfxRaw(720, 0.07, 'square', 0.05);
