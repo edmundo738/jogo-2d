@@ -112,3 +112,44 @@ export function makeSoftShadow(size = 64) {
   g.fillRect(0, 0, size, size);
   return c;
 }
+
+/**
+ * MAPA DE NORMAIS gerado a partir da própria pele em pixel art.
+ *
+ * A técnica: a luminância de cada pixel é tratada como ALTURA. O gradiente
+ * (diferenças finitas, com wrap horizontal porque a textura dá a volta) dá a
+ * inclinação local; codifica-se em RGB como normal tangente. Resultado: o
+ * pontilhado e as manchas deixam de ser cor chapada e passam a responder à luz
+ * como relevo — é o "2D que parece 3D" sem um único polígono a mais.
+ *
+ * @param {HTMLCanvasElement} pele canvas da makeBallSkin
+ * @param {number} forca quanto o relevo inclina (0 = plano, 2 = muito)
+ */
+export function makeBallNormal(pele, forca = 2.4) {
+  const w = pele.width, h = pele.height;
+  const src = pele.getContext('2d').getImageData(0, 0, w, h).data;
+  const alt = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < alt.length; i++, p += 4) {
+    // altura = luminância; as manchas escuras viram depressões
+    alt[i] = (src[p] * 0.299 + src[p + 1] * 0.587 + src[p + 2] * 0.114) / 255;
+  }
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  const img = g.createImageData(w, h);
+  const at = (x, y) => alt[((y + h) % h) * w + ((x + w) % w)];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const du = (at(x + 1, y) - at(x - 1, y)) * forca;
+      const dv = (at(x, y + 1) - at(x, y - 1)) * forca;
+      const len = Math.hypot(du, dv, 1) || 1;
+      const i = (y * w + x) * 4;
+      img.data[i] = Math.round(((-du / len) * 0.5 + 0.5) * 255);
+      img.data[i + 1] = Math.round(((-dv / len) * 0.5 + 0.5) * 255);
+      img.data[i + 2] = Math.round((1 / len) * 255);
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}

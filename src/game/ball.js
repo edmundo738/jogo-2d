@@ -2,7 +2,7 @@
 // olhos expressivos em pixel art, deformação com mola e sombra de contato.
 import * as THREE from 'three/webgpu';
 import { toTexture } from '../art/pixel.js';
-import { makeBallSkin, makeToonRamp, makeUnderLight, makeSoftShadow } from '../art/ballskin.js';
+import { makeBallSkin, makeBallNormal, makeToonRamp, makeUnderLight, makeSoftShadow } from '../art/ballskin.js';
 import { makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
 import { FacePainter } from '../art/face.js';
 import { FaceController } from './face.js';
@@ -11,9 +11,11 @@ import { BallDeform } from './deform.js';
 // SHADER de profundidade (TSL → WGSL, corre na GPU). `time` vem do relógio do
 // renderer: não há código por quadro nem atributos a actualizar.
 import {
-  abs as tslAbs, color as tslColor, dot as tslDot, float as tslFloat,
+  abs as tslAbs, color as tslColor, dot as tslDot, float as tslFloat, max as tslMax,
   mul as tslMul, oneMinus as tslOneMinus, pow as tslPow, sin as tslSin,
   time as tslTime, normalView as tslNormalView, positionViewDirection as tslViewDir,
+  texture as tslTexture, uv as tslUv, uniform as tslUniform, vec2 as tslVec2, vec3 as tslVec3,
+  normalize as tslNormalize, add as tslAdd, sub as tslSub,
 } from 'three/tsl';
 
 import { imagery } from '../art/imagelayers.js';
@@ -57,6 +59,16 @@ export class BallView {
       emissive: new THREE.Color('#2a0008'),
       emissiveIntensity: 0.4,
     });
+    // RELEVO: o pixel art vira normal map (a luminância é a altura). A partir
+    // daqui o pontilhado responde à luz como pedra porosa, não como adesivo.
+    try {
+      this.normalTex = toTexture(makeBallNormal(makeBallSkin(64, 32), 2.4), { mipmaps: false });
+      this.normalTex.wrapS = THREE.RepeatWrapping;
+      this.bodyMat.normalMap = this.normalTex;
+      this.bodyMat.normalScale = new THREE.Vector2(1.1, 1.1);
+    } catch (err) {
+      console.warn('relevo da pele indisponível:', err);
+    }
     // UMA geometria para todas as cascas: corpo, contorno, rim e luz de chão
     // deformam juntos (senão o contorno "descola" quando a bola amassa).
     // ---- PROFUNDIDADE (shader): auréola de borda que respira devagar ----
@@ -73,7 +85,29 @@ export class BallView {
         depthWrite: false,
         opacity: 0.9,
       });
-      glowMat.colorNode = tslColor('#ff3348').mul(forca);
+      // PARALLAX DO BRILHO: um deslocamento que acompanha a velocidade e a
+      // câmara. A luz "atrasa" um pouco — é o que o olho lê como volume.
+      this.parallaxU = tslUniform(new THREE.Vector2(0, 0));
+
+      // ESPECULAR a partir do pixel art: amostra a pele em 5 pontos, o gradiente
+      // dá uma normal local, e a luz bate nela. Assim o brilho CORRE pelos
+      // relevos quando a bola roda — sem geometria nova.
+      const uvP = tslUv().add(this.parallaxU);
+      const passo = tslVec2(1 / 64, 1 / 32);
+      const lum = (c) => tslDot(c, tslVec3(0.299, 0.587, 0.114));
+      const cD = lum(tslTexture(this.skinTex, uvP).rgb);
+      const cE = lum(tslTexture(this.skinTex, uvP.sub(passo)).rgb);
+      const cC = lum(tslTexture(this.skinTex, uvP.add(passo)).rgb);
+      const cB = lum(tslTexture(this.skinTex, tslVec2(uvP.x, uvP.y.sub(passo.y))).rgb);
+      const cT = lum(tslTexture(this.skinTex, tslVec2(uvP.x, uvP.y.add(passo.y))).rgb);
+      // gradiente -> normal local (x: esquerda/direita, y: baixo/cima, z: para fora)
+      const nLocal = tslNormalize(tslVec3(tslMul(tslSub(cE, cC), tslFloat(6)), tslMul(tslSub(cT, cB), tslFloat(6)), tslFloat(1)));
+      const luzDir = tslNormalize(tslVec3(-0.45, 0.62, 0.65));
+      const meio = tslNormalize(tslAdd(luzDir, tslVec3(0, 0, 1)));
+      const espec = tslPow(tslMax(tslDot(nLocal, meio), tslFloat(0)), tslFloat(26));
+      const brilho = tslMul(espec, tslFloat(0.85));
+
+      glowMat.colorNode = tslAdd(tslColor('#ff3348').mul(forca), tslColor('#fff2f4').mul(brilho));
       this.glowMat = glowMat;
     } catch (err) {
       console.warn('auréola de profundidade indisponível:', err);

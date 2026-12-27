@@ -43,7 +43,7 @@ if (ui) {
 }
 
 // módulos de jogo: importar não pode falhar (erros de import passam despercebidos)
-for (const m of ['game/physics.js', 'game/ballbody.js', 'game/player.js', 'game/refino.js', 'game/feel-profile.js', 'game/testbench.js', 'game/levelgen.js', 'core/input.js']) {
+for (const m of ['game/physics.js', 'game/ballbody.js', 'game/player.js', 'game/refino.js', 'game/feel-profile.js', 'game/testbench.js', 'game/levelgen.js', 'core/input.js', 'game/ball.js', 'art/ballskin.js']) {
   try { await import('../src/' + m); t('importa ' + m, true); }
   catch (e) { t('importa ' + m, false, e.message); }
 }
