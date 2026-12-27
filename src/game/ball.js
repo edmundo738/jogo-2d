@@ -393,11 +393,12 @@ export class BallView {
     this.face.set(p.expression || 'normal', p.exprPri || 2);
     const faceState = this.face.update(dt, {
       speed: p.speed ?? sp,
+      speedX: Math.abs(p.vx || 0),
       grounded: p.onGround || p.grounded || false,
       lookX,
       lookY,
       squash: this.sq,
-      spin: this.faceSpin,
+      spin: -this.faceSpin,   // canvas tem o Y para baixo: inverte para girar no MESMO sentido do corpo
     });
     if (this.facePaint.draw(faceState)) this.faceTex.needsUpdate = true;
 
@@ -421,19 +422,16 @@ export class BallView {
     // Rolando, o rosto gira com o corpo (a cara é pintada na bola). Parando, ele
     // volta para a posição legível por uma mola — sempre termina de pé.
     const rollingFast = groundedNow && Math.abs(p.vx || 0) > 3.4;
-    const spinTarget = rollingFast ? this.rollVel * 0.55 : 0;   // parada → o giro do rosto morre
-    this.faceSpinVel += (spinTarget - this.faceSpinVel) * Math.min(1, dt * (rollingFast ? 6 : 2.6));
-    this.faceSpin += this.faceSpinVel * dt;
-    if (!rollingFast) {
-      // desenrola para o múltiplo de 2π mais próximo (cara de pé, sem "volta" brusca)
-      const full = Math.PI * 2;
-      const near = Math.round(this.faceSpin / full) * full;
-      this.faceSpin += (near - this.faceSpin) * Math.min(1, dt * 9);
-      this.faceSpinVel *= Math.pow(0.02, dt);
-    }
-    // girou demais? fica tonto por ~0.9 s quando finalmente parar
-    this.spinAccum = Math.abs(this.faceSpinVel) > 7 ? this.spinAccum + dt : Math.max(0, this.spinAccum - dt * 2.4);
-    if (this.spinAccum > 0.75 && !rollingFast && this.dizzyT <= 0) {
+    // O rosto é PINTURA no ponto da frente: se ele girasse como roda, a boca
+    // passaria por cima dos olhos e a cara viraria cambalhota (a 7.6 u/s são
+    // ~10 rad/s). Então ele INCLINA no sentido da rolagem, no máximo 0.3 rad,
+    // e endireita quando para. Quem rola de verdade é a pele (o corpo).
+    const spinTarget = rollingFast ? THREE.MathUtils.clamp(this.rollVel * 0.06, -0.3, 0.3) : 0;
+    this.faceSpin += (spinTarget - this.faceSpin) * Math.min(1, dt * (rollingFast ? 9 : 7));
+    this.faceSpinVel = (this.faceSpinVel || 0) * Math.pow(0.01, dt) + (spinTarget - this.faceSpin) * 2;
+    // tontura: rolou de verdade (ω do corpo alto) por tempo suficiente
+    this.spinAccum = Math.abs(this.rollVel) > 9 ? this.spinAccum + dt : Math.max(0, this.spinAccum - dt * 2.4);
+    if (this.spinAccum > 0.9 && !rollingFast && this.dizzyT <= 0) {
       this.dizzyT = 0.9;
       this.spinAccum = 0;
       this.face.set('dizzy', 1);

@@ -199,19 +199,50 @@ export class FacePainter {
     const rightX = RIGHT_X;
     const blink = clamp(s.blink || 0, 0, 1);
 
-    // ---- piscada / olho fechado: arcos, sem resto de pálpebra
+    // ---- OLHO FECHADO (piscada, rolagem, vento) ----
+    // Importa a LEGIBILIDADE na escala real do jogo (~46 px de bola): um risco de
+    // 13 px no canvas de 512 virava 1 px na tela e ninguém lia "olho fechado".
+    // Agora são duas pálpebras grossas + cílios.
     if (blink > 0.72 && mood !== 'land' && mood !== 'hurt' && mood !== 'dead') {
+      const vezes = [];
       for (const cx of [leftX, rightX]) {
+        vezes.push(cx);
         g.save();
         g.strokeStyle = INK;
-        g.lineWidth = 13;
         g.lineCap = 'round';
+        g.lineJoin = 'round';
+        // pálpebra: arco cheio, que fecha por cima do olho
+        g.lineWidth = 27;
         g.beginPath();
-        g.moveTo(cx - 78, eyeY + 12);
-        quad(g, cx - 78, eyeY + 12, cx, eyeY - 22, cx + 78, eyeY + 12);
+        g.moveTo(cx - 84, eyeY + 16);
+        quad(g, cx - 84, eyeY + 16, cx, eyeY - 40, cx + 84, eyeY + 16);
         g.stroke();
+        // cílios nas pontas: o que faz ler "olho fechado" e não "sobrancelha"
+        g.lineWidth = 16;
+        for (const [ax, ay, bx, by] of [
+          [-84, 16, -104, 2],
+          [84, 16, 104, 2],
+        ]) {
+          g.beginPath();
+          g.moveTo(cx + ax, eyeY + ay);
+          g.lineTo(cx + bx, eyeY + by);
+          g.stroke();
+        }
         g.restore();
       }
+      // brilho baixinho sob a pálpebra (dá volume, não parece olho aberto)
+      g.save();
+      g.globalAlpha = 0.5;
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 7;
+      g.lineCap = 'round';
+      for (const cx of vezes) {
+        g.beginPath();
+        g.moveTo(cx - 54, eyeY - 2);
+        quad(g, cx - 54, eyeY - 2, cx, eyeY - 30, cx + 54, eyeY - 2);
+        g.stroke();
+      }
+      g.restore();
       this.drawBrows(g, s.browAngle, s.browLift, leftX, rightX, eyeY - 88);
       return;
     }

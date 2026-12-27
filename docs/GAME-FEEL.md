@@ -265,19 +265,23 @@ platforming.
 O arrasto no ar também mudou: antes comia ~90 %/s da velocidade horizontal (matava
 ricochete e arremesso); agora perde ~34 %/s — a bola mantém o embalo no ar.
 
-### 5.3.5 Olhos: velocidade, giro e wince
+### 5.3.5 Olhos: velocidade, inclinação e wince
 
 | Técnica | Regra |
 |---|---|
-| **Squint por velocidade** | `blink = clamp((v − 2.6)/3.4)` no chão → parado aberto, andando semicerra, correndo **fechado**; no ar volta a abrir |
-| **Rosto gira ao rolar** | o desenho do rosto roda **dentro do canvas** (decálque na bola), 0.55× a rolagem; parado, desenrola para a volta inteira mais próxima (fica de pé) |
-| **Dizzy** | girou > 7 rad/s por 0.75 s → humor `dizzy` por 0.9 s ao parar |
-| **Wince (`><`)** | impacto forte (aterragem > 16, quique > 15) aperta os olhos por 0.14 s (`eyeMood: 'land'`) |
+| **Squint por velocidade** | `blink = clamp((|vx| − 1.5)/2.3)` → parado aberto, arrancando semicerra, **a partir de 3.8 u/s fechado**; usa a velocidade **horizontal**, não a total, então quicando ele **mantém** o olho fechado (antes abria e fechava a cada quique) |
+| **Olho fechado legível** | pálpebra de **27 px** + cílios no canvas 512×320 (≈2.6 px na bola de 46 px). Com os 13 px antigos dava **1 px** na tela: o olho *estava* fechado no estado e **não** se via |
+| **Rosto inclina ao rolar** | o desenho do rosto inclina **no sentido da rolagem**, no máximo **0.3 rad**, e endireita ao parar. Antes ele girava como roda (≈10 rad/s): a boca passava por cima dos olhos e a cara virava cambalhota |
+| **Sentido do giro** | o canvas tem o **Y para baixo**, então o sinal é invertido ao pintar (`spin: -faceSpin`): rosto e pele rodam no **mesmo** sentido do movimento |
+| **Dizzy** | ω do corpo > 9 rad/s por 0.9 s → humor `dizzy` por 0.9 s ao parar |
+| **Wince (`><`)** | impacto forte (aterragem > 16, quique > 15) aperta os olhos por 0.14 s (`eyeMood: 'hurt'`) |
 | **Impact blink** | impactos médios (> 10) fecham os olhos no toque |
 
 A malha dos olhos **não** gira (só o desenho): girar a malha jogaria o casquete
 para o lado do globo e os olhos sairiam de vista — o teste `bola.test.mjs` garante
 que `eyeMesh.rotation.z` não muda e que o desenho muda.
+
+Provas: `docs/olhos-fechados.png` (o rosto a 46 px reais) e `docs/ball-look.png`.
 
 ---
 

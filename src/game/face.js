@@ -224,9 +224,11 @@ export class FaceController {
     // semicerra, correndo fecha. Só no chão — no ar os olhos voltam (dá para ler
     // a reação do salto/quique). Alegria não fecha.
     const sp = ctx.speed || 0;
-    const ground = ctx.grounded ?? true;
+    const spX = Math.abs(ctx.speedX ?? sp);   // velocidade HORIZONTAL (andar/correr)
     const noSquint = this.mood === 'happy' || this.mood === 'grin' || this.mood === 'dead';
-    const alvoClose = ground && !noSquint ? clamp((sp - 2.6) / 3.4, 0, 1) : 0;
+    // Não depende do chão: a bola quica enquanto corre e fechar/abrir a cada
+    // quique ficava piscando. Quem manda é a velocidade de deslocamento.
+    const alvoClose = noSquint ? 0 : clamp((spX - 1.5) / 2.3, 0, 1);   // fechado de vez já a 3.8 u/s
     this.locoClose = damp(this.locoClose, alvoClose, 12, dt);
 
     // wince: 0.14 s de >< no pico da pancada
@@ -242,7 +244,7 @@ export class FaceController {
     return {
       mood: this.mood,
       spin: ctx.spin || 0,      // rolagem: o rosto gira DENTRO do desenho
-      eyeMood: wince ? 'land' : this.mood,   // 'land' = >< (o pintor já sabe)
+      eyeMood: wince ? 'hurt' : this.mood,   // 'hurt' = >< (o pintor já sabe)
       wince: wince ? this.winceAmt : 0,
       time: this.time,
       blink: this.blink,
