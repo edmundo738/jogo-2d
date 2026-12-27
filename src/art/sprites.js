@@ -755,6 +755,64 @@ export function makeEyeSet() {
     p.rect(16, 21, 10, 2, '#1a0610');
   });
 
+  // --- expressões extras do diretor de reações (fallback em pixel art) ---
+  // determinada (carga cheia): sobrancelha baixa, olho apertado
+  set.determined = mk((p) => {
+    drawEyeBase(p, 13, 13, 6, 6, 0);
+    drawEyeBase(p, 29, 13, 6, 6, 0);
+    p.line(6, 6, 18, 9, '#1a0610');
+    p.line(24, 9, 36, 6, '#1a0610');
+    p.rect(7, 5, 11, 1, '#1a0610');
+    p.rect(24, 5, 11, 1, '#1a0610');
+    p.rect(16, 22, 10, 2, '#1a0610');
+  });
+
+  // debochada (acertou): pálpebra baixa e boca de canto
+  set.smug = mk((p) => {
+    p.rect(7, 13, 12, 2, '#1a0610');
+    p.rect(23, 13, 12, 2, '#1a0610');
+    p.rect(8, 14, 10, 4, '#fdf6ff');
+    p.rect(24, 14, 10, 4, '#fdf6ff');
+    p.ellipse(13, 16, 2.4, 2.2, '#3a1250');
+    p.ellipse(29, 16, 2.4, 2.2, '#3a1250');
+    p.line(15, 22, 27, 20, '#1a0610');
+  });
+
+  // gargalhada (combo de moedas): olhos fechados + boca aberta
+  set.grin = mk((p) => {
+    for (let i = 0; i < 6; i++) {
+      p.dot(8 + i, 15 - Math.round(Math.sin((i / 5) * Math.PI) * 6), '#1a0610');
+      p.dot(24 + i, 15 - Math.round(Math.sin((i / 5) * Math.PI) * 6), '#1a0610');
+    }
+    p.ellipse(21, 21, 5, 3, '#1a0610');
+    p.ellipse(21, 22, 3.4, 1.6, '#ff9ab0');
+  });
+
+  // nervosa (vida baixa): olhos arregalados + gota de suor + sobrancelha preocupada
+  // tonta (atordoada): espirais nos olhos
+  set.dizzy = mk((p) => {
+    for (const cx of [13, 29]) {
+      p.ellipse(cx, 12, 7, 7.4, '#fdf6ff');
+      for (let a = 0; a < 12; a++) {
+        const r = 5.6 - a * 0.42;
+        const ang = a * 0.9;
+        p.dot(cx + Math.cos(ang) * r, 12 + Math.sin(ang) * r, '#1a0610');
+      }
+      p.ellipse(cx + 0.4, 12, 1.1, 1.1, '#1a0610');
+    }
+    p.rect(18, 21, 6, 1, alpha('#1a0610', 0.7));
+  });
+
+  set.nervous = mk((p) => {
+    drawEyeBase(p, 13, 13, 5.6, 6.6, 1);
+    drawEyeBase(p, 29, 13, 5.6, 6.6, 1);
+    p.line(6, 7, 17, 4, '#1a0610');
+    p.line(25, 4, 36, 7, '#1a0610');
+    p.rect(36, 6, 1, 3, '#8fd8ff');
+    p.dot(36, 9, '#8fd8ff');
+    p.rect(18, 21, 6, 1, alpha('#1a0610', 0.7));
+  });
+
   return set;
 }
 

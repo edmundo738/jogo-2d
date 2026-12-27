@@ -3,6 +3,29 @@
 import { collide, overlapsRect } from './physics.js';
 import { PLAYER_RADIUS } from './levelgen.js';
 
+// Tabela de reações: evento → expressão, duração e prioridade.
+// (o "rosto" do jogador é a camada de olhos; aqui decidimos QUANDO ela muda)
+export const REACTIONS = {
+  coin:       { expr: 'happy',      time: 0.45, pri: 3 },
+  combo:      { expr: 'grin',       time: 0.55, pri: 4 },
+  hitEnemy:   { expr: 'smug',       time: 0.40, pri: 4 },
+  killEnemy:  { expr: 'smug',       time: 0.65, pri: 5 },
+  tapa:       { expr: 'focus',      time: 0.22, pri: 2 },
+  crank:      { expr: 'happy',      time: 0.55, pri: 4 },
+  crankDone:  { expr: 'grin',       time: 0.7,  pri: 5 },
+  crankTurn:  { expr: 'determined', time: 0.25, pri: 2 },
+  charge:     { expr: 'focus',      time: 0.20, pri: 2 },
+  chargeFull: { expr: 'determined', time: 0.30, pri: 3 },
+  launch:     { expr: 'shock',      time: 0.45, pri: 6 },
+  land:       { expr: 'focus',      time: 0.16, pri: 1 },
+  landHard:   { expr: 'shock',      time: 0.18, pri: 2 },
+  hurt:       { expr: 'hurt',       time: 0.90, pri: 9 },
+  dizzy:      { expr: 'dizzy',      time: 1.10, pri: 8 },
+  danger:     { expr: 'nervous',    time: 0.80, pri: 6 },
+  boss:       { expr: 'determined', time: 0.6,  pri: 5 },
+  dead:       { expr: 'dead',       time: 99,   pri: 99 },
+};
+
 const SPEED = 7.6;
 const ACCEL_GROUND = 78;
 const ACCEL_AIR = 52;
@@ -68,9 +91,32 @@ export class Player {
     this.landSquash = 0;
   }
 
-  setExpression(name, time = 0.4) {
+  setExpression(name, time = 0.4, pri = 1) {
+    // prioridade: uma reação fraca não atropela uma forte que ainda está no ar
+    if (this.exprT > 0 && pri < (this.exprPri || 0)) return false;
     this.expr = name;
     this.exprT = time;
+    this.exprPri = pri;
+    this.reactName = name;
+    return true;
+  }
+
+  /**
+   * DIRETOR DE REAÇÕES — game feel / juice / taste.
+   * Cada evento do jogo tem uma cara: moeda é alegria, acertar é debochado,
+   * carga cheia é determinação, cair no espinho é dor. Prioridade evita que
+   * uma reação pequena (pouso) corte uma grande (dano).
+   */
+  react(name) {
+    const r = REACTIONS[name];
+    if (!r) return false;
+    // não repete a mesma cara em sequência imediata (parece bug, não emoção)
+    if (this.lastReact === name && (this.reactCooldown || 0) > 0) return false;
+    if (!this.setExpression(r.expr, r.time, r.pri)) return false;
+    this.lastReact = name;
+    this.reactCooldown = r.time * 0.8;
+    this.exprPri = r.pri;
+    return true;
   }
 
   get speed() {
@@ -127,6 +173,7 @@ export class Player {
     this.tapaCd = Math.max(0, this.tapaCd - dt);
     this.tapaT = Math.max(0, this.tapaT - dt);
     this.flightT = Math.max(0, (this.flightT || 0) - dt);
+    this.reactCooldown = Math.max(0, (this.reactCooldown || 0) - dt);
     if (this.thrown) {
       this.thrownT = (this.thrownT || 0) + dt;
       if (this.thrownT > 2.2) this.endThrow(true);
@@ -178,6 +225,9 @@ export class Player {
         ctx.sfx('charge');
       }
       this.charge = Math.min(1, this.charge + dt / 0.7);
+      // a cara acompanha a carga: foco no começo, determinação na carga cheia
+      if (this.charge >= 0.985) this.react('chargeFull');
+      else this.react('charge');
     } else if (this.charging && !canControl) {
       this.charging = false;
       this.charge = 0;
@@ -265,7 +315,7 @@ export class Player {
         this.coyote = 0;
         this.onGround = false;
         this.slam = false;
-        this.setExpression('shock', 0.35);
+        this.react('launch');
         this.vx += dirX * 1.4;
         ctx.sfx('jump');
         ctx.onJump(this);
@@ -273,7 +323,7 @@ export class Player {
         this.vy = JUMP * 0.9 * (1 + (this.jumpBonus || 0));
         this.jumpsUsed = Math.min(this.maxJumps, this.jumpsUsed + 1);
         this.jumpBuffer = 0;
-        this.setExpression('happy', 0.4);
+        this.react('coin');
         ctx.sfx('doubleJump');
         ctx.onJump(this, true);
       } else if (this.wallDir !== 0 && this.wallTimer > 0) {
@@ -282,7 +332,7 @@ export class Player {
         this.jumpsUsed = Math.min(this.maxJumps, this.jumpsUsed + 1);
         this.jumpBuffer = 0;
         this.wallTimer = 0;
-        this.setExpression('focus', 0.4);
+        this.setExpression('focus', 0.4, 2);
         ctx.sfx('jump');
         ctx.onWallJump(this);
       }
@@ -491,7 +541,7 @@ export class Player {
               directionless: true,
             });
           }
-          this.setExpression('charge', 0.2);
+          this.react('crankTurn');
           ctx.showHint(`girando a manivela… ${Math.round(c.progress * 100)}%`);
           if (c.progress >= 1) ctx.onCrank(c);
         } else {
@@ -579,7 +629,7 @@ export class Player {
     if (this.invuln > 0 || this.dead) return;
     this.invuln = 1.25;
     this.hurtT = 0.55;
-    this.setExpression('hurt', 1.2);
+    this.setExpression('hurt', 1.2, 9);
     this.vy = 8.6;
     this.vx = dirFromHazard * 7.2;
     if (this.climbing) this.climbing = false;

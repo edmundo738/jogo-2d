@@ -189,6 +189,10 @@ export class Game {
     this.particles = new Particles(this.stage.scene);
     this.levelView = new LevelView(this.stage);
     this.ball = new BallView(this.stage.scene, 0.42);
+    // camada de olhos desenhada (assets gerados) — se falhar, fica na pixel art
+    this.ball.loadEyes().then((ok) => {
+      if (ok) console.log('[olhos] camada desenhada carregada');
+    });
     this.buildAimDots();
     this.player = new Player(this);
     this.ui = new UI(document.getElementById('ui'), {
@@ -576,6 +580,7 @@ export class Game {
 
   onLand(p, impact) {
     const strength = Math.min(1, Math.abs(impact) / 26);
+    p.react(strength > 0.5 ? 'landHard' : 'land');
     this.ball.squash(0.16 + strength * 0.22);
     if (Math.abs(impact) > 8) {
       audio.sfx('land');
@@ -792,7 +797,12 @@ export class Game {
       life: 0.55,
       directionless: true,
     });
-    if (this.run.hp <= 0) this.die();
+    if (this.run.hp <= 0) {
+      this.die();
+    } else if (this.run.hp <= Math.max(1, Math.round(this.run.maxHp * 0.34))) {
+      // vida baixa: o rosto avisa antes da barra
+      this.player.react('danger');
+    }
   }
 
   onCoin(coin) {
@@ -800,6 +810,11 @@ export class Game {
     coin.taken = true;
     const value = this.run.coinValue;
     this.run.coins += value;
+    // reação: moeda é alegria; em sequência vira combo (game juice)
+    const now = performance.now();
+    this.coinStreak = now - (this.lastCoinAt || 0) < 1200 ? (this.coinStreak || 0) + 1 : 1;
+    this.lastCoinAt = now;
+    this.player.react(this.coinStreak >= 3 ? 'combo' : 'coin');
     audio.sfx('coin');
     this.particles.burst('glow', coin.x, coin.y, 5, {
       color: '#ffd27a',
@@ -872,6 +887,7 @@ export class Game {
   onCrank(crank) {
     if (crank.active) return;
     crank.active = true;
+    this.player.react('crankDone');
     crank.target = crank.angle + Math.PI * 3.2;
     crank.pulse = 0;
     audio.sfx('crank');
@@ -955,6 +971,7 @@ export class Game {
     }
     enemy.hp -= dmg;
     enemy.hurt = 0.25;
+    this.player.react(enemy.hp <= 0 ? 'killEnemy' : 'hitEnemy');
     if (kind === 'launch' || kind === 'tapa') enemy.vx = dir * 7;
     audio.sfx('hurtEnemy');
     this.stage.addShake(0.2);
@@ -1032,6 +1049,7 @@ export class Game {
     this.player.vy = 9;
     this.player.vx = (Math.random() - 0.5) * 4;
     this.ball.setExpression('dead');
+    this.player.setExpression('dead', 99, 99);
     this.stage.addShake(1.2);
     audio.sfx('death');
     this.ui.hurtFlash();
