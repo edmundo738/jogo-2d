@@ -129,6 +129,28 @@ isso; é a garantia de "60 fps" em máquina fraca (e é fácil de desligar).
 `col()` agora copia **linha por linha** (`drawImage` por faixa) em vez de pixel por pixel:
 **~150 mil chamadas de `drawImage` a menos por bloco de recorte**. Ganho direto no boot.
 
+### 5.10 Bug das moedas: "empurradas" em vez de recolhidas (achado no playtest)
+O jogador reclamou, com razão, que a moeda não era recolhida — ela saía empurrada. Diagnóstico
+no `Player.update`: o imã puxava a moeda a **8 u/s**, mas a corrida é **7,6 u/s** — a velocidade de
+fechamento era praticamente zero, então a moeda acompanhava a bola de lado para sempre. Pior: a
+checagem de coleta usava o `d2` **calculado antes do puxão** (distância velha), então a moeda que
+acabava de chegar só era testada no frame seguinte — quando a bola já tinha passado. E como o puxão
+escrevia direto em `c.x/c.y`, a moeda ficava deslocada do arco do nível para sempre.
+
+Repro (`/tmp/t/coinrun.test.mjs`, 12 moedas, corrida reta): **0/12 recolhidas e 11 moedas
+arrastadas** (desvio até 2,31 u). Correção:
+
+- **trava de perseguição**: ao entrar no raio do imã, a moeda "trava" e voa para a bola a
+  `13 + velocidade × 1.2` u/s — sempre mais rápido que o jogador, inclusive no arremesso;
+- **raio de coleta** medido do centro da bola com folga (`r + 0.5`) e distância **recalculada
+  depois** do passo;
+- **origem preservada**: guarda `hx/hy`; se não der tempo (jogador morreu, teleportou ou fugiu),
+  a moeda solta e **volta sozinha** ao lugar de origem a 9 u/s — nada de moeda no vazio;
+- `magnet = 0` continua funcionando (coleta por contato).
+
+Depois: **12/12 recolhidas, 0 deslocadas**, moedas fora de alcance não se mexem, e a bola
+arremessada a 24 u/s não deixa nenhuma moeda fora do lugar.
+
 ---
 
 ## 6. O que melhoramos de propósito (inovar, não copiar)
@@ -173,6 +195,7 @@ coin     moedas 1/42        boss   derrotado, explosão: true
 view     VIEW OK            smoke  pós-lançamento ok
 tapa     TAPA OK            layers CAMADAS OK
 floors   ANDARES OK         mech   MECÂNICAS OK
+coinrun  MOEDAS OK          spawn  SPAWN OK (24 seeds)
 ```
 
 `mech.test.mjs` (novo), saída literal:

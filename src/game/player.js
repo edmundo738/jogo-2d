@@ -415,20 +415,57 @@ export class Player {
     }
 
     /* ---------------- moedas ---------------- */
-    const magnet = this.magnet;
+    // O imã TRAVA na moeda: ao entrar no raio, ela voa até a bola fechando a
+    // distância mais rápido do que o jogador corre. Antes o puxão (8 u/s) era
+    // mais lento que a corrida (7.6 u/s): a moeda ficava sendo empurrada/arrastada
+    // ao lado da bola e nunca era recolhida. Se não der tempo, ela volta pro lugar.
+    const magnet = Math.max(0, this.magnet || 0);
+    const pullR = this.r + 0.5 + magnet;
+    const grabR = this.r + 0.5;
+    const runSpeed = Math.hypot(this.vx, this.vy);
     for (const c of level.coins) {
       if (c.taken) continue;
+      if (c.hx === undefined) {
+        c.hx = c.x;
+        c.hy = c.y;
+      }
       const dx = c.x - this.x;
       const dy = c.y - this.y;
       const d2 = dx * dx + dy * dy;
-      const reach = this.r + 0.42 + magnet;
-      if (d2 < reach * reach) {
-        if (d2 > (this.r + 0.3) * (this.r + 0.3)) {
-          const d = Math.sqrt(d2) || 1;
-          c.x += (dx / d) * Math.min(6, 8 * dt);
-          c.y += (dy / d) * Math.min(6, 8 * dt);
+      if (c.homing && (this.dead || Math.sqrt(d2) > pullR * 1.75)) {
+        // jogador morreu/teleportou (respawn): solta na hora e a moeda volta sozinha
+        c.homing = false;
+        c.homeT = 0;
+      }
+      if (c.homing) {
+        const d = Math.sqrt(d2) || 1e-4;
+        const sp = 13 + runSpeed * 1.2;
+        const step = Math.min(d, sp * dt);
+        c.x -= (dx / d) * step;
+        c.y -= (dy / d) * step;
+        c.homeT = (c.homeT || 0) + dt;
+        if (d - step <= grabR) {
+          ctx.onCoin(c);
+        } else if (c.homeT > 1.1) {
+          // jogador fugiu: solta e a moeda volta pra origem
+          c.homing = false;
+          c.homeT = 0;
         }
-        if (d2 < (this.r + 0.45) * (this.r + 0.45)) ctx.onCoin(c);
+      } else if (d2 < pullR * pullR) {
+        c.homing = true;
+        c.homeT = 0;
+      } else if (c.x !== c.hx || c.y !== c.hy) {
+        const bx = c.hx - c.x;
+        const by = c.hy - c.y;
+        const bd = Math.hypot(bx, by);
+        if (bd < 0.04) {
+          c.x = c.hx;
+          c.y = c.hy;
+        } else {
+          const st = Math.min(bd, 9 * dt);
+          c.x += (bx / bd) * st;
+          c.y += (by / bd) * st;
+        }
       }
     }
 
