@@ -28,18 +28,61 @@ function updateBlock(e, level, ctx, dt, player) {
   const stunned = e.stun > 0;
   const dxp = player.x - e.x;
   const dist = Math.abs(dxp);
+  // máquina de estados: patrulha → carrega (telegrafia) → investe → volta
+  e.state = e.state || 'patrol';
+  e.stateT = (e.stateT || 0) - dt;
   if (stunned) {
+    e.state = 'patrol';
+    e.stateT = 0.6;
     e.vx *= 0.88;
-  } else if (e.onGround) {
-    const cool = (e.hopCd = (e.hopCd || 0) - dt);
-    if (dist < 9 && cool <= 0 && player.y < e.y + 3) {
-      e.vx = Math.sign(dxp) * 2.2;
-      e.vy = 9.2;
-      e.hopCd = 1.15 + Math.random() * 0.5;
-      e.dir = Math.sign(dxp) || 1;
-      ctx.particles.burst('dust', e.x, e.y - 0.5, 5, { color: ctx.biome.metal.light, spread: 1.6, life: 0.4, grav: 2 });
-    } else {
-      e.vx = e.dir * 1.3;
+  } else if (e.state === 'patrol') {
+    if (e.onGround) {
+      e.vx = e.dir * 1.25;
+      if (dist < 8.5 && e.stateT <= 0 && player.y < e.y + 3) {
+        e.state = 'wind';
+        e.stateT = 0.42;
+        e.dir = Math.sign(dxp) || e.dir;
+        e.windFrom = { x: e.x, y: e.y };
+        ctx.sfx('charge');
+        ctx.particles.burst('spark', e.x, e.y + 0.4, 6, {
+          color: ctx.biome.hazard.glow,
+          spread: 1.8,
+          life: 0.3,
+          directionless: true,
+        });
+      }
+    }
+  } else if (e.state === 'wind') {
+    // tremendo no lugar: o jogador vê de onde vem o ataque
+    e.vx = Math.sin(e.stateT * 60) * 0.9;
+    e.x = (e.windFrom ? e.windFrom.x : e.x) + Math.sin(e.stateT * 60) * 0.05;
+    if (e.stateT <= 0) {
+      const d = Math.hypot(dxp, player.y - e.y) || 1;
+      e.vx = (dxp / d) * 8.6;
+      if (player.y > e.y + 0.5) e.vy = Math.max(e.vy, 3.4);
+      e.state = 'dash';
+      e.stateT = 0.34;
+      ctx.sfx('launch');
+    }
+  } else if (e.state === 'dash') {
+    if (Math.random() < dt * 26) {
+      ctx.particles.burst('dust', e.x, e.y, 1, {
+        color: ctx.biome.metal.light,
+        spread: 0.7,
+        life: 0.3,
+        directionless: true,
+      });
+    }
+    if (e.stateT <= 0) {
+      e.state = 'recover';
+      e.stateT = 0.75;
+      e.vx *= 0.3;
+    }
+  } else if (e.state === 'recover') {
+    e.vx *= Math.pow(0.02, dt);
+    if (e.stateT <= 0) {
+      e.state = 'patrol';
+      e.stateT = 0.9;
     }
   }
   const contacts = {};
@@ -63,13 +106,24 @@ function updateFlyer(e, ctx, dt, player) {
     e.home = { x: e.x, y: e.y };
   }
   const range = e.range || 2.4;
-  e.x = e.home.x + Math.sin(e.t * 0.85 + 1.2) * range;
-  e.y = e.home.y + Math.sin(e.t * 1.6) * 0.7;
-  // leve perseguição vertical
-  if (Math.abs(player.x - e.x) < 5) {
-    e.home.y += (player.y + 0.6 - e.home.y) * dt * 0.6;
-    e.home.y = Math.max(e.y - 2.5, Math.min(e.y + 3.5, e.home.y));
+  // base: voo em oito preguiçoso ao redor do ninho
+  const baseX = e.home.x + Math.sin(e.t * 0.85 + 1.2) * range;
+  const baseY = e.home.y + Math.sin(e.t * 1.6) * 0.7;
+  // se o jogador chega perto, ele "gruda" de leve (perseguição com velocidade limitada)
+  const dpx = player.x - e.x;
+  const dpy = player.y + 0.5 - e.y;
+  const dp = Math.hypot(dpx, dpy);
+  let tx = baseX;
+  let ty = baseY;
+  if (dp < 6.5) {
+    const k = 1 - dp / 6.5;
+    tx = baseX + (dpx - (baseX - e.x)) * 0.55 * k;
+    ty = baseY + (dpy - (baseY - e.y)) * 0.5 * k;
   }
+  const maxStep = (1.9 + (e.aggro || 0) * 0.8) * dt;
+  e.x += Math.max(-maxStep, Math.min(maxStep, tx - e.x));
+  e.y += Math.max(-maxStep, Math.min(maxStep, ty - e.y));
+  e.home.x += (tx - e.home.x) * Math.min(1, dt * 0.5);
   if (Math.random() < dt * 2) {
     ctx.particles.burst('spark', e.x, e.y, 1, {
       color: ctx.biome.accent,

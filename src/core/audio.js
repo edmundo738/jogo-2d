@@ -256,6 +256,10 @@ export class AudioEngine {
         noise(0.07, 0.1, 1600, 1.4);
         blip(220, 0.07, 'square', 0.07, 120, 3);
         break;
+      case 'crankClick':
+        noise(0.035, 0.06, 3200, 2.2);
+        blip(900, 0.03, 'square', 0.03, 700, 1);
+        break;
       case 'stomp':
         noise(0.2, 0.12, 260, 0.6);
         blip(90, 0.2, 'sine', 0.14, 50);

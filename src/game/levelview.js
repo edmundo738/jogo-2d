@@ -452,8 +452,10 @@ export class LevelView {
 
     // manivelas
     for (const c of level.cranks) {
-      const speed = c.target > c.angle ? 5.5 : 0;
-      c.angle += (c.target - c.angle) * Math.min(1, dt * speed);
+      // giro limitado: carga (hold) vai até 540°, e o giro final trava no alvo
+      const wantAngle = c.active ? c.target : (c.progress || 0) * Math.PI * 3;
+      const speed = wantAngle > c.angle ? 6.5 : 3.5;
+      c.angle += (wantAngle - c.angle) * Math.min(1, dt * speed);
       c.pulse += dt;
       for (const mesh of c.meshes) mesh.rotation.z = c.angle;
       if (c.active) {
@@ -574,6 +576,13 @@ export class LevelView {
       }
       if (e.hurt > 0) {
         v.mat.color.setRGB(2.4, 2.4, 2.4);
+      } else if (e.state === 'wind') {
+        // telegrafia: pisca quente antes de investir
+        const f = 0.55 + Math.abs(Math.sin(t * 26)) * 0.85;
+        v.mat.color.setRGB(1 + f, 0.85 + f * 0.35, 0.8);
+        v.mesh.scale.x *= 1 + Math.sin(t * 40) * 0.06;
+      } else if (e.state === 'dash') {
+        v.mat.color.setRGB(1.35, 1.15, 1.1);
       } else {
         v.mat.color.setRGB(1, 1, 1);
       }

@@ -301,9 +301,13 @@ export class Imagery {
     const rockH = Math.max(1, ROCK1 - ROCK0);
     const rootH = Math.max(1, src.height - ROOT0);
     const off = Math.abs(Math.round(seed * 37)) % Math.max(1, src.width);
+    // uma chamada por LINHA (antes era uma por pixel: ~150 mil chamadas por bloco)
     const col = (sy, dy) => {
-      for (let x = 0; x < w; x += 1) {
-        g.drawImage(src, (off + x) % src.width, sy, 1, 1, x, dy, 1, 1);
+      const remain = src.width - off;
+      if (remain >= w) g.drawImage(src, off, sy, w, 1, 0, dy, w, 1);
+      else {
+        g.drawImage(src, off, sy, remain, 1, 0, dy, remain, 1);
+        g.drawImage(src, 0, sy, w - remain, 1, remain, dy, w - remain, 1);
       }
     };
     if (h <= Math.round(28 * S)) {

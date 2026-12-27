@@ -11,6 +11,8 @@ import { Input } from '../core/input.js';
 import { audio } from '../core/audio.js';
 import { UI } from '../ui/ui.js';
 import { RNG } from '../core/rng.js';
+import { toTexture } from '../art/pixel.js';
+import { makeDotTexture } from '../art/sprites.js';
 
 const BEST_KEY = 'bounce.best.v1';
 const SAVE_KEY = 'bounce.meta.v1';
@@ -187,6 +189,7 @@ export class Game {
     this.particles = new Particles(this.stage.scene);
     this.levelView = new LevelView(this.stage);
     this.ball = new BallView(this.stage.scene, 0.42);
+    this.buildAimDots();
     this.player = new Player(this);
     this.ui = new UI(document.getElementById('ui'), {
       stage: this.stage,
@@ -363,6 +366,11 @@ export class Game {
   }
 
   update(dt) {
+    // hitstop: segura a simulação por alguns milissegundos no impacto
+    if (this.freezeT > 0) {
+      this.freezeT = Math.max(0, this.freezeT - dt);
+      dt *= 0.08;
+    }
     this.clock += dt;
     this.updateAim(dt);
     const mode = this.mode;
@@ -401,7 +409,7 @@ export class Game {
       updateShockwaves(this.level, this, dt);
       this.updateCombat(dt);
       this.ui.charge(this.player.charge, this.player.charging || this.player.charge > 0.02);
-      if (this.player.launchT > 0 || this.player.speed > 13) {
+      if (this.player.thrown || this.player.launchT > 0 || this.player.speed > 13) {
         this.particles.burst('spark', this.player.x, this.player.y, 1, {
           color: this.level.biome.accent,
           spread: 0.6,
@@ -418,6 +426,7 @@ export class Game {
       const halfH = this.stage.viewH / 2;
       const clampY = [b.minY + halfH * 0.55, Math.max(b.minY + halfH * 0.55, b.maxY - halfH * 0.5)];
       this.stage.follow(followX, this.player.y, dt, { offsetY: 1.15, clampX, clampY });
+      this.updateAimDots();
       this.ball.update(dt, this.playerFrame());
       this.ui.tickHint(dt);
       // barra do chefe
@@ -506,7 +515,7 @@ export class Game {
       p.y - p.r < boss.y + halfH;
     if (!overlapping) return;
     const slamming = p.slam && p.vy < -8;
-    const launching = p.launchT > 0 && p.speed > 11;
+    const launching = (p.thrown || p.launchT > 0) && p.speed > 11;
     if (launching || slamming) {
       const dmg = boss.stun > 0 ? 2 : 1;
       this.damageBoss(dmg, launching ? 'launch' : 'slam');
@@ -609,6 +618,108 @@ export class Game {
         this.onCrateBreak(c, p);
       }
     }
+  }
+
+  /** micro-congelamento no impacto: dá peso (Mario/Celeste fazem isso) */
+  hitstop(t = 0.05) {
+    this.freezeT = Math.max(this.freezeT || 0, t);
+  }
+
+  onBallBounce(p, where, impact) {
+    this.stage.addShake(Math.min(0.5, 0.12 + impact * 0.012));
+    this.ball.squash(where === 'ground' ? 0.34 : -0.22);
+    this.particles.burst('dust', p.x, p.y + (where === 'ground' ? 0.1 : 0), 8, {
+      color: this.level.biome.accent,
+      spread: 2.6,
+      life: 0.36,
+      directionless: true,
+      grav: 1.2,
+    });
+    if (impact > 12) this.hitstop(0.045);
+  }
+
+  /** pontinhos da trajetória prevista do arremesso (leitura do salto) */
+  buildAimDots() {
+    this.aimDots = [];
+    const tex = toTexture(makeDotTexture('#fff1c9'));
+    const geo = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 12; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 25;
+      mesh.visible = false;
+      mesh.scale.setScalar(0.3);
+      this.stage.scene.add(mesh);
+      this.aimDots.push(mesh);
+    }
+  }
+
+  hideAimDots() {
+    if (!this.aimDots) return;
+    for (const d of this.aimDots) d.visible = false;
+  }
+
+  updateAimDots() {
+    if (!this.aimDots) return;
+    const p = this.player;
+    if (!p.charging) {
+      this.hideAimDots();
+      return;
+    }
+    // mesma conta do arremesso: impulsão + gravidade reduzida durante o voo
+    const power = (16 + p.charge * 18) * (p.launchPower || 1);
+    let x = p.x;
+    let y = p.y;
+    let vx = p.aimX * power;
+    let vy = p.aimY * power;
+    const life = p.launchDuration || 0.34;
+    let t = 0;
+    const step = 0.045;
+    for (let i = 0; i < this.aimDots.length; i++) {
+      const g = t < life ? 44 * 0.42 : 44;
+      vy -= g * step;
+      if (t < life) vx *= Math.pow(0.6, step);
+      x += vx * step;
+      y += vy * step;
+      t += step;
+      const d = this.aimDots[i];
+      d.visible = true;
+      d.position.set(x, y, 0.45);
+      d.scale.setScalar(0.16 + p.charge * 0.1 - i * 0.004);
+      d.material.opacity = 0.9 - i * 0.06;
+    }
+  }
+
+  /* ---------------- qualidade adaptativa (anti-travamento) ---------------- */
+  watchQuality(dt) {
+    const q = (this.perf = this.perf || { ema: 16.7, slowT: 0, quality: 0 });
+    const ms = dt * 1000;
+    if (ms <= 0 || ms > 250) return;
+    q.ema = q.ema * 0.92 + ms * 0.08;
+    if (q.ema > 26) q.slowT += dt;
+    else q.slowT = Math.max(0, q.slowT - dt * 0.5);
+    if (q.slowT > 2.5) {
+      q.slowT = 0;
+      this.setQuality(q.quality + 1);
+    }
+  }
+
+  setQuality(level) {
+    const q = (this.perf = this.perf || { ema: 16.7, slowT: 0, quality: 0 });
+    const n = Math.max(q.quality, Math.min(3, level | 0));
+    if (n === q.quality) return;
+    q.quality = n;
+    if (n >= 1 && this.stage?.renderer?.setPixelRatio) this.stage.renderer.setPixelRatio(1);
+    if (n >= 2 && this.ball?.shell) this.ball.shell.visible = false;
+    if (n >= 3) this.lowFx = true;
+    console.info(`qualidade ${n} (frame ${q.ema.toFixed(1)} ms)`);
   }
 
   onSlamStart(p) {
@@ -836,9 +947,15 @@ export class Game {
 
   onEnemyHit(enemy, dmg, dir, kind) {
     if (enemy.dead) return;
+    if (kind === 'launch') {
+      dmg = this.player.throwDmg || dmg;
+      this.hitstop(0.06);
+    } else if (kind === 'slam' || kind === 'tapa') {
+      this.hitstop(0.035);
+    }
     enemy.hp -= dmg;
     enemy.hurt = 0.25;
-    if (kind === 'launch') enemy.vx = dir * 7;
+    if (kind === 'launch' || kind === 'tapa') enemy.vx = dir * 7;
     audio.sfx('hurtEnemy');
     this.stage.addShake(0.2);
     const col = kind === 'slam' ? this.level.biome.terrain.top : this.level.biome.accent;
@@ -966,7 +1083,9 @@ export class Game {
 
   /* ---------------------------------- laço ---------------------------------- */
   loop(now) {
-    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    const raw = Math.max(0, (now - this.last) / 1000);
+    const dt = Math.min(0.05, raw);
+    this.watchQuality(raw);
     this.last = now;
     try {
       this.step(dt);

@@ -43,6 +43,7 @@ export class Player {
     this.charge = 0;
     this.chargeCd = 0;
     this.launchT = 0;
+    this.thrown = false;
     this.launchDir = { x: 1, y: 0 };
     this.invuln = 0;
     this.hurtT = 0;
@@ -77,15 +78,32 @@ export class Player {
   }
 
   throwLaunch(aimDir, power) {
-    const p = (16 + this.charge * 18) * power;
+    const charged = this.charge;
+    const p = (12 + charged * 12) * power;
     this.vx = aimDir.x * p;
     this.vy = aimDir.y * p;
     this.launchT = this.launchDuration || 0.34;
+    this.thrown = true;
+    this.thrownT = 0;
+    this.flightT = 1.8;
+    this.throwBounces = 0;
+    // carga cheia = +1 de dano (recompensa o risco de segurar parado)
+    this.throwDmg = 2 + (charged >= 0.98 ? 1 : 0);
+    this.aimAngle = Math.atan2(aimDir.y, aimDir.x);
     this.charging = false;
     this.charge = 0;
     this.chargeCd = 0.22;
     this.setExpression('focus', 0.6);
     this.ctx.onLaunch(this, aimDir, p);
+  }
+
+  /** encerra o estado de projétil; hop dá aquele "pulinho" ao recuperar o controle */
+  endThrow(hop = true) {
+    if (!this.thrown && this.launchT <= 0) return;
+    this.thrown = false;
+    this.launchT = 0;
+    this.chargeCd = 0.2;
+    if (hop && this.onGround) this.vy = Math.max(this.vy, 6.4);
   }
 
   update(dt) {
@@ -108,6 +126,11 @@ export class Player {
     this.wallTimer = Math.max(0, this.wallTimer - dt);
     this.tapaCd = Math.max(0, this.tapaCd - dt);
     this.tapaT = Math.max(0, this.tapaT - dt);
+    this.flightT = Math.max(0, (this.flightT || 0) - dt);
+    if (this.thrown) {
+      this.thrownT = (this.thrownT || 0) + dt;
+      if (this.thrownT > 2.2) this.endThrow(true);
+    }
 
     const aim = ctx.aimWorld || { x: this.x + 1, y: this.y };
     const adx = aim.x - this.x;
@@ -123,6 +146,20 @@ export class Player {
       this.tapaSide = Math.sign(this.aimX) || Math.sign(this.vx) || 1;
       this.tapaT = this.TAPA_SWING;
       this.tapaCd = 0.42;
+      // empurrão: no chão desliza, no ar vira mini-dash, e se estiver voando redireciona
+      if (this.thrown) {
+        const sp = Math.max(14, this.speed);
+        this.vx = this.aimX * sp;
+        this.vy = this.aimY * sp;
+        this.flightT = Math.max(this.flightT || 0, 0.9);
+        this.throwBounces = 0;
+      } else if (!this.onGround) {
+        const sp = Math.max(9, Math.abs(this.vx));
+        this.vx = this.tapaSide * sp * 1.12;
+        this.vy = Math.max(this.vy, -2.2);
+      } else {
+        this.vx += this.tapaSide * 4.4;
+      }
       ctx.onTapa(this, this.tapaSide);
     }
     // varredura do arco dentro dos limites de graus
@@ -209,7 +246,18 @@ export class Player {
     }
 
     /* ---------------- salto ---------------- */
-    if (!this.climbing && this.jumpBuffer > 0 && canControl) {
+    // perto de uma manivela, ↑ vira "girar", não "pular"
+    let crankGrab = false;
+    if (canControl) {
+      for (const c of level.cranks) {
+        if (c.active) continue;
+        const cdx = c.x - this.x;
+        const cdy = c.y - this.y;
+        if (cdx * cdx + cdy * cdy < 6.4 && (input.isDown('up') || input.isDown('interact'))) crankGrab = true;
+      }
+    }
+    if (crankGrab) this.jumpBuffer = 0;
+    if (!this.climbing && this.jumpBuffer > 0 && canControl && !crankGrab) {
       if (this.onGround || this.coyote > 0) {
         this.vy = JUMP * (1 + (this.jumpBonus || 0));
         this.jumpsUsed = 1;
@@ -239,7 +287,8 @@ export class Player {
         ctx.onWallJump(this);
       }
     }
-    if (!jumpHeld && this.vy > 0 && !this.charging) this.vy *= Math.pow(0.02, dt);
+    // altura de salto variável — mas a bola ARREMESSADA não sofre isso (é projétil)
+    if (!jumpHeld && this.vy > 0 && !this.charging && !this.thrown) this.vy *= Math.pow(0.02, dt);
 
     /* ---------------- queda pesada ---------------- */
     if (downHeld && !this.onGround && !this.slam && this.vy < 6) {
@@ -252,10 +301,14 @@ export class Player {
     if (this.slam && this.vy > -6) this.slam = false;
 
     /* ---------------- movimento horizontal ---------------- */
-    const speedScale = this.charging ? 0.45 : this.launchT > 0 ? 1 : 1;
+    const flying = this.thrown || (this.flightT || 0) > 0;
+    const speedScale = this.charging ? 0.45 : 1;
     const target = dirX * SPEED * speedScale;
     if (this.climbing) {
       // sem controle horizontal
+    } else if (flying) {
+      // bola em voo: mantém a inércia (só um arrasto suave); direção se muda com o TAPA
+      this.vx *= Math.pow(0.55, dt);
     } else if (dirX !== 0) {
       const accel = this.onGround ? ACCEL_GROUND : ACCEL_AIR * (this.airControl || 1);
       this.vx += Math.max(-accel * dt, Math.min(accel * dt, target - this.vx));
@@ -264,13 +317,16 @@ export class Player {
       this.vx *= Math.pow(0.001, dt * friction * 0.35);
       if (Math.abs(this.vx) < 0.15) this.vx = 0;
     }
-    if (this.launchT > 0) this.vx *= Math.pow(0.6, dt);
 
     /* ---------------- gravidade ---------------- */
     if (!this.climbing) {
       let g = GRAV;
       if (this.vy > 0 && jumpHeld) g *= 0.8;
-      if (this.launchT > 0) g *= 0.42;
+      // "hang time": perto do topo do salto a gravidade afrouxa (feel de Mario)
+      if (!this.onGround && Math.abs(this.vy) < 3.2) g *= 0.62;
+      // queda rápida ao segurar ↓
+      if (downHeld && this.vy < 0) g *= 1.35;
+      if (this.thrown) g *= 0.92;
       if (this.wallDir !== 0 && this.vy < 0 && ((dirX > 0 && this.wallDir < 0) || (dirX < 0 && this.wallDir > 0))) {
         g *= 0.45;
         this.vy = Math.max(this.vy, -4.2);
@@ -294,10 +350,10 @@ export class Player {
       if (this.contacts.wall !== 0) {
         this.wallDir = this.contacts.wall;
         this.wallTimer = 0.18;
-        if (this.launchT > 0) {
-          this.vx = -this.vx * 0.85;
+        if (this.thrown) {
+          this.vx = -this.vx * 0.82;
           ctx.onWallBounce(this, this.contacts.impact);
-          this.launchT *= 0.7;
+          this.throwBounces = Math.min(2, (this.throwBounces || 0) + 1);
         }
       } else {
         this.wallDir = 0;
@@ -307,6 +363,26 @@ export class Player {
       this.groundSolid = null;
       this.y += this.vy * dt;
       this.x += this.vx * dt;
+    }
+
+    /* ---------------- quiques da bola arremessada ---------------- */
+    if (this.thrown) {
+      const bounces = this.throwBounces || 0;
+      if (this.contacts.ceiling && bounces < 2) {
+        this.vy = -Math.abs(this.vy) * 0.45;
+        this.throwBounces = bounces + 1;
+        ctx.onBallBounce(this, 'ceiling', Math.abs(prevVy));
+      } else if (this.onGround && !wasGround) {
+        // caiu quicando: volta no ar (mantém o voo), senão encerra com hop
+        if (prevVy < -6 && bounces < 2) {
+          this.vy = Math.abs(prevVy) * 0.5;
+          this.onGround = false;
+          this.throwBounces = bounces + 1;
+          ctx.onBallBounce(this, 'ground', Math.abs(prevVy));
+        } else {
+          this.endThrow(true);
+        }
+      }
     }
 
     if (this.onGround) {
@@ -357,15 +433,36 @@ export class Player {
     }
 
     /* ---------------- manivelas ---------------- */
+    // manivela: SEGURAR para girar (progresso 0→1 em ~0,8 s), soltar volta
     for (const c of level.cranks) {
       if (c.active) continue;
       const dx = c.x - this.x;
       const dy = c.y - this.y;
-      if (dx * dx + dy * dy < 9) {
-        ctx.showHint('↑ / E — girar manivela');
-        if (canControl && dx * dx + dy * dy < 6.4 && (input.wasPressed('interact') || input.wasPressed('up'))) {
-          ctx.onCrank(c);
+      const d2 = dx * dx + dy * dy;
+      const close = d2 < 6.4;
+      if (d2 < 9) {
+        if (close && canControl && (input.isDown('interact') || input.isDown('up'))) {
+          c.progress = Math.min(1, (c.progress || 0) + dt / 0.8);
+          c.clicks = (c.clicks || 0) + dt;
+          if (c.clicks > 0.11) {
+            c.clicks = 0;
+            ctx.sfx('crankClick');
+            ctx.particles.burst('spark', c.x, c.y + 0.6, 1, {
+              color: this.ctx.level.biome.accent,
+              spread: 0.8,
+              life: 0.25,
+              directionless: true,
+            });
+          }
+          this.setExpression('charge', 0.2);
+          ctx.showHint(`girando a manivela… ${Math.round(c.progress * 100)}%`);
+          if (c.progress >= 1) ctx.onCrank(c);
+        } else {
+          if (!close) ctx.showHint('↑ / E — segure para girar');
+          c.progress = Math.max(0, (c.progress || 0) - dt * 1.8);
         }
+      } else if (c.progress) {
+        c.progress = Math.max(0, c.progress - dt * 2.4);
       }
     }
 
@@ -388,7 +485,7 @@ export class Player {
     /* ---------------- inimigos ---------------- */
     for (const e of level.enemies) {
       if (e.dead) continue;
-      const hit = this.launchT > 0 && this.speed > 11;
+      const hit = (this.thrown || this.launchT > 0) && this.speed > 11;
       if (this.overlapsEnemy(e)) {
         if (hit) {
           ctx.onEnemyHit(e, 3, Math.sign(this.vx) || 1, 'launch');
