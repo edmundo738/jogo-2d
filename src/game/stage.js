@@ -202,6 +202,8 @@ export class Stage {
         build: (p, W, H, rng) => buildForest(pal, W, H, rng),
       },
       {
+        // A camada mais próxima que fica. Nada à frente da câmara: uma folhagem
+        // em primeiro plano a passar por cima da bola lê-se como sujidade.
         key: 'near',
         img: 'near',
         depth: 1.16,
@@ -210,17 +212,6 @@ export class Stage {
         zoom: 1.3,
         drift: 0.0009,
         build: (p, W, H, rng) => buildNearProps(pal, W, H, rng),
-      },
-      {
-        key: 'fore',
-        img: 'fore',
-        depth: 0.7,
-        ppu: 21,
-        front: true,
-        props: true,
-        zoom: 1.5,
-        drift: 0.0012,
-        build: (p, W, H, rng) => buildForeground(pal, W, H, rng),
       },
     ];
   }
@@ -278,7 +269,7 @@ export class Stage {
         canvas = spec.build(biome, W, H, rng);
       }
 
-      const tex = this.imagery.texture(canvas, { wrapX: true, mirrored: true });
+      const tex = this.imagery.texture(canvas, { wrapX: true, mirrored: !spec.props });
       if (repeatX > 1) tex.repeat.set(repeatX, 1);
       tex.anisotropy = 4;
       const mat = new THREE.MeshBasicMaterial({
@@ -314,7 +305,7 @@ export class Stage {
         planeW,
         planeH,
         repeatX,
-        period: planeW * (spec.key === 'fore' ? 1.22 : 2.2),
+        period: planeW * 0.94,   // 6% de sobreposição: as bordas suaves fundem-se
         z,
         factor: 1 / d,
       });
@@ -364,15 +355,16 @@ export class Stage {
           // balanço suave de vida (mini animação)
           m2.position.y = cam.y + Math.sin(this.time * 0.6 + i * 2.1) * 0.06;
           m2.rotation.z = Math.sin(this.time * 0.35 + i * 1.7) * 0.004;
-          const flip = (i + idx) % 2 === 0;
-          m2.scale.x = flip ? -1 : 1;
+          // SEM espelhar: um scale.x = -1 trocava o desenho ao meio e era isso
+          // que se via como "fim/início mal feito" a passar pela câmara
+          m2.scale.x = 1;
         }
         continue;
       }
       l.mesh.position.x = cam.x;
       l.mesh.position.y = cam.y;
       const drift = (l.drift || 0) * this.time * 0.35;
-      const brushW = l.key === 'forest' ? 0.5 : l.key === 'near' ? 1 : l.key === 'fore' ? 1.3 : 0;
+      const brushW = l.key === 'forest' ? 0.5 : l.key === 'near' ? 1 : 0;
       l.tex.offset.x = (cam.x * f * (l.repeatX || 1)) / l.planeW + drift + this.brushX * brushW;
       const sway = l.swayY ? Math.sin(this.time * 0.07 + (l.phase || 0)) * l.swayY : 0;
       l.tex.offset.y = (cam.y * f) / l.planeH + sway;

@@ -301,6 +301,9 @@ export class Imagery {
     const rockH = Math.max(1, ROCK1 - ROCK0);
     const rootH = Math.max(1, src.height - ROOT0);
     const off = Math.abs(Math.round(seed * 37)) % Math.max(1, src.width);
+    // segundo eixo: sem isto, todos os blocos mostravam as MESMAS camadas de
+    // pedra à mesma altura — era a repetição que se notava.
+    const offY = Math.abs(Math.round(seed * 53)) % Math.max(1, rockH);
     // uma chamada por LINHA (antes era uma por pixel: ~150 mil chamadas por bloco)
     const col = (sy, dy) => {
       const remain = src.width - off;
@@ -318,10 +321,45 @@ export class Imagery {
       // raízes penduradas 1:1 (mantém o alfa: elas ficam soltas sob a pedra)
       const rootPx = Math.min(rootH, Math.round(h * 0.42));
       const bodyEnd = h - rootPx;
-      for (let y = TOP; y < bodyEnd; y++) col(ROCK0 + ((y - TOP) % rockH), y);
+      for (let y = TOP; y < bodyEnd; y++) col(ROCK0 + ((y - TOP + offY) % rockH), y);
       for (let y = bodyEnd; y < h; y++) col(src.height - rootPx + (y - bodyEnd), y);
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
+
+    // ---- noite: a pedra que se joga acompanha o cenário escuro ----
+    // multiply preserva o alfa, portanto as raízes soltas continuam soltas.
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = NOITE_TINTA;
+    g.fillRect(0, 0, w, h);
+    // a relva do topo é o verde mais saturado da tira: leva uma segunda tinta
+    // fria só nela, senão à noite parece que está iluminada por um holofote
+    g.fillStyle = '#8194bb';
+    g.fillRect(0, 0, w, Math.min(h, TOP + 2));
+    g.globalCompositeOperation = 'source-over';
+
+    // ---- cada bloco é um pedaço de rocha diferente (não um carimbo) ----
+    const tom = (Math.abs(Math.round(seed * 91)) % 7) / 6;        // 0..1
+    g.globalCompositeOperation = tom > 0.5 ? 'lighter' : 'multiply';
+    g.globalAlpha = 0.05 + Math.abs(tom - 0.5) * 0.10;
+    g.fillStyle = tom > 0.5 ? '#8fa6d8' : '#1a2236';
+    g.fillRect(0, 0, w, h);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+
+    // ---- JUNTAS: dois blocos vizinhos nunca se colam sem transição ----
+    // fenda escura de 2 px em cada ponta + 1 px de luz por dentro (a pedra
+    // "quebra" ali), e o topo perde o brilho na emenda.
+    for (const [x0, dir] of [[0, 1], [w - 3, -1]]) {
+      const gr = g.createLinearGradient(x0, 0, x0 + 3 * dir, 0);
+      gr.addColorStop(0, 'rgba(6,9,16,0.85)');
+      gr.addColorStop(0.45, 'rgba(6,9,16,0.35)');
+      gr.addColorStop(1, 'rgba(6,9,16,0)');
+      g.fillStyle = gr;
+      g.fillRect(Math.min(x0, x0 + 3 * dir), 0, 3, h);
+      g.fillStyle = 'rgba(190,214,255,0.13)';
+      g.fillRect(x0 + (dir > 0 ? 3 : 0), 0, 1, h);
+    }
+
     if (biome) bodyShade(c, TOP, hexToRgbArr(biome.atmos.color), 0.5);
     return edgeShade(c, 3, 0.6);
   }
@@ -359,4 +397,8 @@ function styleFor(key, biome) {
 }
 
 // instância compartilhada (o Stage e a bola usam a mesma coleção de assets)
+// cor da noite aplicada à pedra jogável (multiply): frio, escuro, mesmo valor
+// em todos os biomas para o chão nunca "acender" mais que o céu
+const NOITE_TINTA = '#4e6290';
+
 export const imagery = new Imagery();
