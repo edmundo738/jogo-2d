@@ -5,6 +5,7 @@ import { Particles } from './particles.js';
 import { LevelView } from './levelview.js';
 import { Player } from './player.js';
 import { setFeel } from './feel-profile.js';
+import { makeTestBench, benchSection } from './testbench.js';
 import { BallView } from './ball.js';
 import { generateFloor, FLOORS } from './levelgen.js';
 import { updateEnemies, updateBoss, updateShockwaves } from './enemies.js';
@@ -245,7 +246,9 @@ export class Game {
   loadFloor(index, opts = {}) {
     const floorIndex = Math.max(0, Math.min(FLOORS - 1, index));
     this.run.floor = floorIndex + 1;
-    this.level = generateFloor(floorIndex, this.run.seed + this.run.relics.length * 7717);
+    this.level = this.bench
+      ? makeTestBench()
+      : generateFloor(floorIndex, this.run.seed + this.run.relics.length * 7717);
     const biome = this.level.biome;
     this.levelView.build(this.level, biome);
     if (!this.stage.biome || this.stage.biome.id !== biome.id) {
@@ -455,6 +458,7 @@ export class Game {
       this.stage.follow(followX, followY, dt, { offsetY: 1.15, clampX, clampY });
       this.updateAimDots();
       this.ball.update(dt, this.playerFrame());
+      this.updateTelemetry(dt);
       this.ui.tickHint(dt);
       // barra do chefe
       if (this.level.boss) {
@@ -480,6 +484,46 @@ export class Game {
         this.ball.update(dt, this.playerFrame());
       }
     }
+  }
+
+  /** indicadores de física (tecla T) — números, não opinião */
+  updateTelemetry(dt) {
+    if (!this.telemetry) return;
+    const p = this.player;
+    const c = p.contacts || {};
+    // último impacto: guarda o antes → depois do maior baque do quadro
+    const hits = p.body ? p.body.hits : [];
+    let maior = null;
+    for (const h of hits) if (!maior || h.impact > maior.impact) maior = h;
+    if (maior) {
+      this.telLast = {
+        t: 0.7,
+        impact: maior.impact,
+        antes: maior.impact,
+        depois: Math.hypot(p.vx, p.vy),
+        sur: maior.solid?.ramp ? 'rampa' : (maior.solid?.tag || maior.solid?.type || '—'),
+      };
+    }
+    if (this.telLast) this.telLast.t = Math.max(0, this.telLast.t - dt);
+    const gny = c.groundNy ?? 1;
+    const inc = p.onGround ? (Math.acos(Math.min(1, Math.abs(gny))) * 180) / Math.PI : 0;
+    const estado = p.onGround ? 'chão' : p.vy > 0.6 ? 'a subir' : p.vy < -0.6 ? 'a descer' : 'no ar';
+    const sup = p.groundSolid
+      ? p.groundSolid.ramp
+        ? `rampa ${((p.groundSolid.slope * 180) / Math.PI).toFixed(0)}°`
+        : p.groundSolid.tag || p.groundSolid.type || 'chão'
+      : '—';
+    const sp = Math.hypot(p.vx, p.vy);
+    const linhas = [
+      `secção  ${benchSection(this.level, p.x).slice(0, 34)}`,
+      `v       ${sp.toFixed(2)} u/s   (vx ${p.vx.toFixed(2)}  vy ${p.vy.toFixed(2)})`,
+      `estado  ${estado}${p.onGround ? `  inclinação ${inc.toFixed(0)}°` : ''}`,
+      `superf  ${sup}`,
+    ];
+    if (this.telLast && this.telLast.t > 0) {
+      linhas.push(`baque   ${this.telLast.sur} impacto ${this.telLast.impact.toFixed(2)} → v ${this.telLast.depois.toFixed(2)}`);
+    }
+    this.ui.telemetry(linhas.join('\n'));
   }
 
   playerFrame() {
@@ -1303,6 +1347,17 @@ export class Game {
   step(dt) {
     if (this.input.wasPressed('pause')) this.togglePause();
     if (this.input.wasPressed('mute')) this.toggleMute();
+    // B: bancada de rampas (percurso de medição) / volta ao nível normal
+    if (this.input.wasPressed('bench')) {
+      this.bench = !this.bench;
+      this.loadFloor(Math.max(0, this.run.floor - 1), {});
+      this.showHint(this.bench ? 'BANCADA DE RAMPAS — B volta ao nível (T: indicadores)' : 'nível normal (B: bancada)', 3.2);
+    }
+    // T: indicadores de física (velocidade, estado, superfície, impulso)
+    if (this.input.wasPressed('telemetry')) {
+      this.telemetry = !this.telemetry;
+      if (this.ui.setTelemetry) this.ui.setTelemetry(this.telemetry);
+    }
     // 1..5: troca a sensação da bola ao vivo para se poder ESCOLHER a que fica
     for (let i = 1; i <= 5; i++) {
       if (this.input.wasPressed(`feel${i}`)) {

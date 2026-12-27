@@ -18,6 +18,27 @@ export function makeSolid(x, y, w, h, opts = {}) {
   };
 }
 
+/**
+ * RAMPA: um triângulo de verdade, não um retângulo inclinado no desenho.
+ * `dir = 1` sobe para a direita, `dir = -1` sobe para a esquerda.
+ * A hipotenusa é a face onde a bola rola; as outras duas faces continuam a
+ * bloquear (não se atravessa uma rampa por baixo nem pelo lado alto).
+ */
+export function makeRamp(x, y, w, h, dir = 1, opts = {}) {
+  const base = makeSolid(x, y, w, h, { type: 'terrain', tag: 'ground', ...opts });
+  const points = dir > 0
+    ? [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }]
+    : [{ x, y }, { x: x + w, y }, { x, y: y + h }];
+  base.ramp = dir;
+  base.points = points;
+  // bico da rampa (o vértice onde a bola entra): serve para o "auxílio de
+  // entrada" do motor, senão a aresta fina catapultava a bola em vez de a deixar
+  // subir (medido: bola a 7.6 u/s saía da rampa com vy 2.6 em vez de rolar)
+  base.entry = { x: dir > 0 ? x : x + w, y };
+  base.slope = Math.atan2(h, w);          // inclinação em rad (para o HUD/testes)
+  return base;
+}
+
 export function overlapsRect(body, r) {
   return (
     body.x + body.r > r.x &&

@@ -26,6 +26,8 @@ const KEYMAP = {
   Digit3: 'feel3',
   Digit4: 'feel4',
   Digit5: 'feel5',
+  KeyB: 'bench',      // bancada de rampas (?)
+  KeyT: 'telemetry',  // indicadores de física
 };
 
 export class Input {

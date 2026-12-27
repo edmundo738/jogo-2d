@@ -82,7 +82,21 @@ export class LevelView {
     const rng = new RNG(hashSeed(`${level.floor}-${biome.id}`));
 
     /* ---------------- terreno ---------------- */
+    /* ---------------- RAM PAS (cunha de verdade) ---------------- */
     for (const s of level.solids) {
+      if (!s.points) continue;
+      const canvas = makeRampTexture(s, biome);
+      const tex = this._track(toTexture(canvas));
+      const mat = this._mat(tex, { alphaTest: 0.45 });
+      const mesh = new THREE.Mesh(this._plane(s.w, s.h), mat);
+      mesh.position.set(s.x + s.w / 2, s.y + s.h / 2, 0);
+      mesh.renderOrder = 2;
+      this.root.add(mesh);
+      s.mesh = mesh;
+    }
+
+    for (const s of level.solids) {
+      if (s.points) continue;
       if (s.tag === 'ground' || s.tag === 'platform') {
         const kind = s.oneway ? 'wood' : s.type === 'metal' ? 'metal' : 'terrain';
         const hTiles = Math.min(s.h, 10);
@@ -624,4 +638,56 @@ export class LevelView {
       }
     }
   }
+}
+
+/**
+ * Textura da RAMPA: a cunha é desenhada de facto — só a metade triangular é
+ * pintada (o resto fica transparente), com a aresta superior iluminada. É o que
+ * faz a rampa ler-se como chão inclinado e não como um retângulo torto.
+ */
+function makeRampTexture(s, biome) {
+  const W = Math.max(8, Math.round(s.w * TILE));
+  const H = Math.max(8, Math.round(s.h * TILE));
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  const top = biome?.terrain?.top || '#4f9d67';
+  const corpo = biome?.terrain?.body || biome?.terrain?.fill || '#2c5c42';
+  const escuro = biome?.terrain?.deep || '#1d3d2d';
+  // y do canvas cresce para baixo: a superfície da rampa vai de (0,H) a (W,0)
+  // (dir=+1) ou de (0,0) a (W,H) (dir=-1)
+  const dir = s.ramp || 1;
+  const p0 = dir > 0 ? [0, H] : [0, 0];
+  const p1 = dir > 0 ? [W, 0] : [W, H];
+  const p2 = dir > 0 ? [W, H] : [0, H];
+  g.beginPath();
+  g.moveTo(p0[0], p0[1]);
+  g.lineTo(p1[0], p1[1]);
+  g.lineTo(p2[0], p2[1]);
+  g.closePath();
+  g.fillStyle = corpo;
+  g.fill();
+  g.save();
+  g.clip();
+  // corpo com manchas (mesma linguagem do terreno)
+  g.fillStyle = escuro;
+  for (let i = 0; i < W * H * 0.0025; i++) {
+    const x = Math.random() * W;
+    const y = Math.random() * H;
+    g.fillRect(Math.floor(x), Math.floor(y), 3, 2);
+  }
+  // aresta de cima: duas tiras (relva/neve conforme o bioma)
+  g.strokeStyle = top;
+  g.lineWidth = Math.max(3, Math.round(TILE * 0.28));
+  g.beginPath();
+  g.moveTo(p0[0], p0[1]);
+  g.lineTo(p1[0], p1[1]);
+  g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.22)';
+  g.lineWidth = Math.max(1, Math.round(TILE * 0.08));
+  g.stroke();
+  g.restore();
+  return c;
 }

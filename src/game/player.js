@@ -397,6 +397,9 @@ export class Player {
     const flying = this.thrown || (this.flightT || 0) > 0;
     const speedScale = this.charging ? 0.45 : 1;
     const target = dirX * SPEED * speedScale;
+    // piso inclinado? (normal do chão longe de (0,1)) — lido do contacto real
+    const gny = this.contacts && this.contacts.groundNy != null ? this.contacts.groundNy : 1;
+    const inclinado = this.onGround && Math.abs(gny) < 0.985;
     if (this.climbing) {
       // sem controle horizontal
     } else if (flying) {
@@ -419,6 +422,12 @@ export class Player {
       const aMul = target !== 0 && Math.sign(target) === Math.sign(this.vx) ? pf.accel : pf.brake;
       const accel = aBase * aMul;
       this.vx += Math.max(-accel * dt, Math.min(accel * dt, target - this.vx));
+    } else if (this.onGround && inclinado) {
+      // RAMPA sem input: quem manda é a gravidade. A travagem do jogador aqui
+      // matava o impulso ao longo da inclinação (e o Momentum morria na descida).
+      // Só uma resistência de rolamento leve, para não acelerar para sempre.
+      this.vx *= Math.pow(0.5, dt * 0.25);
+      this.slideT = 0;
     } else if (this.onGround) {
       // no chão, sem input. `slide` do perfil = segundos de derrapagem antes de
       // a travagem morder (0 = trava em seco, 0.4 = desliza como bola de praia)
@@ -615,8 +624,16 @@ export class Player {
       const landed = !wasGround;
       // RESISTITUTION CONTROL (Mario): apertar salto na aterragem dá super quique;
       // segurar sem apertar absorve o impacto (amassa e fica).
-      const canBounce = landed && !this.thrown && impact > 7 && this.jumpBuffer > 0;
-      const absorbed = landed && !canBounce && !this.thrown && (jumpHeld || downHeld) && impact > 5;
+      // Numa RAMPA o impulso da normal não é uma pancada: é a própria
+      // inclinação a segurar a bola. Sem esta guarda, cada quadro em contacto
+      // virava "quique natural" e a bola voava pela rampa acima (medido: vy 2.6
+      // constante e `onGround` falso todo o caminho).
+      // a normal tem de ser a DESTE contacto (groundHit). Usar a do quadro
+      // anterior fazia o quique natural disparar em quadros alternados na rampa
+      // (a bola nunca ficava "no chão" e não conseguia saltar de lá)
+      const noPlano = groundHit ? Math.abs(groundHit.ny) > 0.96 : Math.abs(gny) > 0.96;
+      const canBounce = landed && noPlano && !this.thrown && impact > 7 && this.jumpBuffer > 0;
+      const absorbed = landed && noPlano && !canBounce && !this.thrown && (jumpHeld || downHeld) && impact > 5;
       this.coyote = COYOTE + (this.coyoteBonus || 0);
       this.jumpsUsed = 0;
       if (landed) ctx.onLand(this, -impact, { canBounce, absorbed, impact });
@@ -640,7 +657,7 @@ export class Player {
         this.contacts.groundSolid = groundHit ? groundHit.solid : this.groundSolid;
         this.groundSolid = this.contacts.groundSolid;
         if (ctx.onAbsorb) ctx.onAbsorb(this, impact);
-      } else if (groundHit && groundHit.impact > 1.0 && this.vy > 0.7 && !this.thrown) {
+      } else if (noPlano && groundHit && groundHit.impact > 1.0 && this.vy > 0.7 && !this.thrown) {
         // (impact > 1: o "vy positivo" tem de vir do CHÃO, não do empurrão
         // tangencial de um ricochete de parede — senão o quique do chão era
         // contado duas vezes e comia a velocidade do ricochete)
@@ -656,7 +673,7 @@ export class Player {
         this.noJumpCut = 0.5;
         if (ctx.onBounce) ctx.onBounce(this, impact, this.bounceN);
       } else if (
-        groundHit && !this.thrown && this.microN < 4 &&
+        noPlano && groundHit && !this.thrown && this.microN < 4 &&
         Math.abs(preVx) > MICRO_MIN_VX && impact > 1.2 && impact < 4.6
       ) {
         // MINI-QUIQUES (pingue-pongue na mesa): chegou rápido e rasante →

@@ -74,6 +74,15 @@ export class UI {
     this.root.appendChild(this.bossEl);
     this.bossFill = this.bossEl.querySelector('[data-bossfill]');
 
+    // telemetria (tecla T): criada escondida, estilo próprio para não mexer no CSS
+    this.telOn = false;
+    this.telEl = document.createElement('div');
+    this.telEl.style.cssText = 'position:absolute;left:12px;bottom:12px;padding:8px 10px;'
+      + 'font:11px/1.45 ui-monospace,monospace;color:#d7f2ff;background:rgba(8,10,16,0.74);'
+      + 'border:1px solid rgba(255,255,255,0.14);border-radius:6px;white-space:pre;'
+      + 'display:none;pointer-events:none;z-index:30;letter-spacing:0.02em';
+    (this.root || document.body).appendChild(this.telEl);
+
     this.rotateHint = document.createElement('div');
     this.rotateHint.className = 'rotate-hint';
     this.rotateHint.textContent = 'gire o dispositivo para jogar em paisagem';
@@ -168,6 +177,20 @@ export class UI {
   charge(v, show) {
     this.chargeEl.classList.toggle('on', !!show);
     this.chargeFill.style.width = `${Math.round(v * 100)}%`;
+  }
+
+  /* ------------------- TELEMETRIA DE FÍSICA (tecla T) ------------------- */
+  // Indicadores para MEDIR a jogar: velocidade, estado, superfície e o impulso
+  // da última colisão (antes → depois). Ligado/desligado com T.
+  setTelemetry(on) {
+    this.telOn = !!on;
+    if (!this.telEl) return;
+    this.telEl.style.display = this.telOn ? 'block' : 'none';
+  }
+
+  telemetry(txt) {
+    if (!this.telOn || !this.telEl || !txt) return;
+    if (this.telEl.textContent !== txt) this.telEl.textContent = txt;
   }
 
   hint(text) {

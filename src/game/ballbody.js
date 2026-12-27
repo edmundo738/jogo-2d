@@ -25,6 +25,10 @@ export const MATERIAL = {
   gate: { e: 0.8, mu: 0.16, rough: false },
   terrain: { e: 0.55, mu: 0.34, rough: true },
   crate: { e: 0.56, mu: 0.44, rough: true },
+  // MOLA: e > 1 é de propósito — a placa devolve mais do que recebe porque
+  // ARMAZENA energia (não é física livre; só existe nas placas tag/type
+  // 'spring', e é o único sítio do motor onde a energia pode subir)
+  spring: { e: 1.35, mu: 0.18 },
   default: { e: 0.66, mu: 0.3, rough: true },
 };
 
@@ -52,6 +56,55 @@ const clampN = (v, a, b) => (v < a ? a : v > b ? b : v);
 export function materialOf(solid) {
   if (!solid) return MATERIAL.default;
   return MATERIAL[solid.tag] || MATERIAL[solid.type] || MATERIAL.default;
+}
+
+/**
+ * Círculo × POLÍGONO CONVEXO (rampas).
+ * A rampa não é um desenho inclinado: é um triângulo com faces verdadeiras. A
+ * normal sai do ponto mais próximo (aresta ou vértice), tal como no retângulo,
+ * só que a face pode estar inclinada. `up` diz que se pode POUSAR nela
+ * (superfície virada para cima), mesmo a 45° ou mais.
+ */
+export function circleVsPoly(x, y, r, pts) {
+  let melhor = null;
+  let dentro = true;
+  const n = pts.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    area += a.x * b.y - b.x * a.y;
+  }
+  const ccw = area > 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const lado = ex * (y - a.y) - ey * (x - a.x);
+    if (ccw ? lado < 0 : lado > 0) dentro = false;
+    const ll = ex * ex + ey * ey;
+    let t = ll > 1e-12 ? ((x - a.x) * ex + (y - a.y) * ey) / ll : 0;
+    const naPonta = t <= 1e-9 || t >= 1 - 1e-9;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const px = a.x + ex * t;
+    const py = a.y + ey * t;
+    const dx = x - px;
+    const dy = y - py;
+    const d = Math.hypot(dx, dy);
+    let exn = ccw ? ey : -ey;
+    let eyn = ccw ? -ex : ex;
+    const el = Math.hypot(exn, eyn) || 1;
+    exn /= el;
+    eyn /= el;
+    if (!melhor || d < melhor.d) melhor = { d, px, py, dx, dy, naPonta, exn, eyn };
+  }
+  if (!melhor) return null;
+  const { d, px, py, dx, dy, naPonta, exn, eyn } = melhor;
+  if (dentro) return { nx: exn, ny: eyn, depth: r + d, px, py, corner: !!naPonta, up: eyn > 0.1, inside: true };
+  if (d > r) return null;
+  if (d < 1e-9) return { nx: exn, ny: eyn, depth: r, px, py, corner: !!naPonta, up: eyn > 0.1 };
+  return { nx: dx / d, ny: dy / d, depth: r - d, px, py, corner: !!naPonta, up: dy / d > 0.1 };
 }
 
 /**
@@ -119,6 +172,8 @@ export class BallBody {
     c.wallSolid = null;
     c.ceilingSolid = null;
     c.impact = 0;
+    c.groundNx = 0;
+    c.groundNy = 1;
   }
 
   /**
@@ -129,6 +184,15 @@ export class BallBody {
     const solids = opts.solids || [];
     const r = this.r;
     this.movingE = opts.movingE;
+    // molas recarregam quando a bola já está longe (1.6 u do retângulo)
+    for (let i = 0; i < solids.length; i++) {
+      const s = solids[i];
+      if (s.type !== 'spring' && s.tag !== 'spring') continue;
+      if (s.springArmed !== false) continue;
+      const dx = Math.max(s.x - this.x, 0, this.x - (s.x + s.w));
+      const dy = Math.max(s.y - this.y, 0, this.y - (s.y + s.h));
+      if (Math.hypot(dx, dy) > 1.6) s.springArmed = true;
+    }
 
     // ---- 1. forças de campo ----
     if (opts.gravity) this.vy -= opts.gravity * dt;
@@ -156,9 +220,19 @@ export class BallBody {
     this.grounded = c.ground;
     if (c.ground) {
       this.airT = 0;
-      // dormir: parada no chão, sem tremer
-      if (Math.abs(this.vy) < PHYS.STOP) this.vy = 0;
-      if (Math.abs(this.vx) < PHYS.STOP && !opts.noSleep) this.vx = 0;
+      // repouso: anula a componente NORMAL pequena (em vez de "vy = 0", que numa
+      // rampa matava a velocidade ao longo da inclinação)
+      const nx = c.groundNx ?? 0;
+      const ny = c.groundNy ?? 1;
+      const vn = this.vx * nx + this.vy * ny;
+      if (Math.abs(vn) < PHYS.STOP) {
+        this.vx -= vn * nx;
+        this.vy -= vn * ny;
+      }
+      // dormir só em piso praticamente HORIZONTAL: numa rampa quem manda é a
+      // gravidade, e adormecer ali prendia a bola a meio da descida
+      const plano = Math.abs(ny) > 0.985;
+      if (plano && Math.abs(this.vx) < PHYS.STOP && !opts.noSleep) this.vx = 0;
     } else {
       this.airT += dt;
     }
@@ -176,7 +250,9 @@ export class BallBody {
           if (this.collideOneway(s)) any = true;
           continue;
         }
-        const c = circleVsRect(this.x, this.y, this.r, s);
+        const c = s.points
+          ? circleVsPoly(this.x, this.y, this.r, s.points)
+          : circleVsRect(this.x, this.y, this.r, s);
         if (!c) continue;
         this.contact(c, s);
         any = true;
@@ -206,19 +282,46 @@ export class BallBody {
    *   spin:    Δω = -2·jt/r             (a bola "agarra" e rola)
    */
   contact(c, s) {
-    const { nx, ny, depth } = c;
+    let { nx, ny } = c;
+    // correção limitada: uma penetração profunda (caso raro, geometria mal
+    // encaixada) empurra no máximo ~1.2 raios por passo — sem teletransportes
+    const depth = Math.min(c.depth, this.r * 1.2);
     this.x += nx * (depth + PHYS.SKIN);
     this.y += ny * (depth + PHYS.SKIN);
 
+    // ---- AUXÍLIO DE ENTRADA NA RAMPA ----
+    // O bico de uma rampa é um vértice quase infinitamente fino: fisicamente a
+    // bola "bate" nele e salta. Aqui a entrada usa a normal da rampa e não
+    // devolve energia — é uma TRANSIÇÃO suave, não um ricochete.
+    let entradaRampa = false;
+    if (s.entry && c.corner) {
+      const de = Math.hypot(c.px - s.entry.x, c.py - s.entry.y);
+      const paraDentro = s.ramp > 0 ? this.vx > -0.2 : this.vx < 0.2;
+      if (de < 0.06 && paraDentro) {
+        const th = Math.atan2(s.h, s.w);
+        nx = s.ramp > 0 ? -Math.sin(th) : Math.sin(th);
+        ny = Math.cos(th);
+        c.up = true;
+        entradaRampa = true;
+      }
+    }
+
     const vn = this.vx * nx + this.vy * ny;
     const mat = materialOf(s);
-    const from = Math.abs(ny) > Math.abs(nx) ? (ny > 0 ? 'ground' : 'ceiling') : 'wall';
+    // rampa virada para cima conta como CHÃO (dá para pousar, saltar e dormir),
+    // senão uma inclinação de 45° era tratada como parede e o pulo morria
+    const from = c.up
+      ? 'ground'
+      : Math.abs(ny) > Math.abs(nx) ? (ny > 0 ? 'ground' : 'ceiling') : 'wall';
 
     // registra o contato SEMPRE (mesmo parado): é o que dá chão/parede
     const cts = this.contacts;
     if (from === 'ground') {
       cts.ground = true;
       cts.groundSolid = s;
+      // a normal REAL do piso (numa rampa não é (0,1))
+      cts.groundNx = nx;
+      cts.groundNy = ny;
     } else if (from === 'ceiling') {
       cts.ceiling = true;
       cts.ceilingSolid = s;
@@ -242,10 +345,41 @@ export class BallBody {
     // restituição no chão a correr vem do PERFIL de sensação (0.18 rija …
     // 0.46 borracha); a parede usa sempre a mola do material
     const movingE = this.movingE ?? PHYS.MOVING_E;
-    const e = impact > limiar ? (from === 'ground' && moving ? mat.e * movingE : mat.e) : 0;
+    // MOLA: e > 1 só é honesto se a placa ARMAZENAR energia e recarregar.
+    // Sem isto a bola quicava para sempre na mola e ganhava energia a cada
+    // toque (medido: uma queda de 6 u chegava aos 17 u).
+    const mola = mat === MATERIAL.spring;
+    const armada = mola ? s.springArmed !== false : true;
+    let e = impact > limiar ? (from === 'ground' && moving ? mat.e * movingE : mat.e) : 0;
+    if (mola) {
+      if (armada) {
+        s.springArmed = false;      // descarregou
+      } else {
+        e = 0.2;                    // placa morta a recarregar
+      }
+    }
+    // LANÇADOR, não multiplicador: e>1 em série bombava energia a cada toque.
+    // A placa devolve uma velocidade de saída limitada (a velocidade de chegada
+    // conta, mas satura) — é o que uma mola real faz depois de carregada.
+    const SPRING_MIN = 16;
+    const SPRING_MAX = 30;
+    if (c.inside) e = 0;            // dentro do sólido: só expulsa, não devolve
+    if (entradaRampa) e = 0;        // entrar na rampa não é bater: sem ricochete
     const jn = -(1 + e) * vn;
     this.vx += jn * nx;
     this.vy += jn * ny;
+    if (mola) {
+      // componente normal depois do impulso, limitada
+      const vnOut = this.vx * nx + this.vy * ny;
+      const alvo = armada && impact > 0 ? Math.min(SPRING_MAX, SPRING_MIN + 0.55 * impact) : 0;
+      if (alvo > 0) {
+        // LIMITA (para cima e para baixo): sem o limite de cima a placa
+        // multiplicava a velocidade a cada toque e a bola subia sem fim
+        const dv = alvo - vnOut;
+        this.vx += nx * dv;
+        this.vy += ny * dv;
+      }
+    }
 
     // ---- atrito tangencial + spin (rolamento) ----
     // Parede com a bola só ENCOSTADA (impacto ~0) não recebe atrito: senão o
