@@ -304,6 +304,17 @@ export class AudioEngine {
         blip(255, 0.09, 'triangle', 0.045, 190, 2);
         noise(0.05, 0.028, 1300, 1.4);
         break;
+      case 'ricochet':
+        // "ping" de parede: metal curto (lisa) ou estalo seco (áspera, via pitch)
+        blip(880, 0.1, 'triangle', 0.075, 1320, 6);
+        blip(1320, 0.06, 'square', 0.03, 990, 8);
+        noise(0.04, 0.02, 2400, 1.6);
+        break;
+      case 'tick':
+        // mini-quique de pingue-pongue: estalo curtinho, sobe a cada toque
+        blip(520, 0.05, 'triangle', 0.05, 700, 6);
+        noise(0.025, 0.015, 2000, 1.4);
+        break;
       case 'skid':
         noise(0.12, 0.07, 900, 0.8);
         blip(300, 0.09, 'triangle', 0.05, 180, 2);

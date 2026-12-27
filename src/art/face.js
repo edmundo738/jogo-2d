@@ -132,7 +132,7 @@ export class FacePainter {
     const s = { ...FACE_DEFAULTS, ...state };
     const q = (v, n) => Math.round((v || 0) * n);
     const key = [
-      s.mood, q(s.blink, 14), q(s.pupilX, 18), q(s.pupilY, 18),
+      s.mood, s.eyeMood || '', q(s.spin || 0, 32), q(s.blink, 14), q(s.pupilX, 18), q(s.pupilY, 18),
       q(s.browAngle, 24), q(s.browLift, 12), q(s.squashY, 16),
       q(s.sweat, 8), q(s.tear, 8), q(s.sparkle, 8), q(s.vein, 8),
       s.withMouth ? 1 : 0,
@@ -159,12 +159,28 @@ export class FacePainter {
     const H = FACE_H;
     g.clearRect(0, 0, W, H);
 
+    // ROLAGEM: o rosto gira DENTRO do desenho (é uma decalque na bola, não um
+    // adesivo flutuando). O canvas tem margem: 360° não corta os olhos.
+    const spin = s.spin || 0;
+    g.save();
+    if (spin) {
+      g.translate(W / 2, H / 2);
+      g.rotate(spin);
+      g.translate(-W / 2, -H / 2);
+    }
+
     const squashShift = clamp((1 - s.squashY) * 26, -12, 14);
     const eyeY = EYE_Y + squashShift;
 
-    this.drawEyePair(g, s, eyeY, squashShift);
+    this.drawEyePairs(s, eyeY, squashShift);
     if (this.withMouth) this.drawMouth(g, s, squashShift);
     this.drawMarks(g, s, eyeY);
+    g.restore();
+  }
+
+  /** compatibilidade: pinta só o par de olhos */
+  drawEyePairs(s, eyeY, squashShift) {
+    this.drawEyePair(this.g, s, eyeY, squashShift);
   }
 
   /* ------------------------------- camadas ------------------------------- */
@@ -177,7 +193,8 @@ export class FacePainter {
   }
 
   _drawEyePair(g, s, eyeY) {
-    const mood = s.mood;
+    // `eyeMood` deixa o olho reagir (><) sem trocar a boca/sobrancelha do humor
+    const mood = s.eyeMood || s.mood;
     const leftX = LEFT_X;
     const rightX = RIGHT_X;
     const blink = clamp(s.blink || 0, 0, 1);

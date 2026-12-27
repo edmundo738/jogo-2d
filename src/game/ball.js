@@ -6,6 +6,7 @@ import { makeBallSkin, makeToonRamp, makeUnderLight, makeSoftShadow } from '../a
 import { makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
 import { FacePainter } from '../art/face.js';
 import { FaceController } from './face.js';
+import { BallDeform } from './deform.js';
 
 import { imagery } from '../art/imagelayers.js';
 
@@ -48,7 +49,11 @@ export class BallView {
       emissive: new THREE.Color('#2a0008'),
       emissiveIntensity: 0.4,
     });
-    this.body = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 26), this.bodyMat);
+    // UMA geometria para todas as cascas: corpo, contorno, rim e luz de chão
+    // deformam juntos (senão o contorno "descola" quando a bola amassa).
+    this.geo = new THREE.SphereGeometry(radius, 40, 26);
+    this.deform = new BallDeform(this.geo, radius);
+    this.body = new THREE.Mesh(this.geo, this.bodyMat);
     this.body.renderOrder = 1;
     this.group.add(this.body);
 
@@ -63,7 +68,8 @@ export class BallView {
       depthWrite: false,
       toneMapped: false,
     });
-    this.under = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.012, 28, 18), this.underMat);
+    this.under = new THREE.Mesh(this.geo, this.underMat);
+    this.under.scale.setScalar(1.012);
     this.under.renderOrder = 2;
     this.group.add(this.under);
 
@@ -84,7 +90,8 @@ export class BallView {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        this.shell = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.005, 32, 22), this.shellMat);
+        this.shell = new THREE.Mesh(this.geo, this.shellMat);
+        this.shell.scale.setScalar(1.005);
         this.shell.renderOrder = 3;
         this.group.add(this.shell);
       }
@@ -97,7 +104,8 @@ export class BallView {
       color: new THREE.Color('#20050f'),
       side: THREE.BackSide,
     });
-    this.outline = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.09, 24, 16), this.outlineMat);
+    this.outline = new THREE.Mesh(this.geo, this.outlineMat);
+    this.outline.scale.setScalar(1.09);
     this.group.add(this.outline);
 
     // rim light aditivo
@@ -109,7 +117,8 @@ export class BallView {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.rim = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.04, 24, 16), this.rimMat);
+    this.rim = new THREE.Mesh(this.geo, this.rimMat);
+    this.rim.scale.setScalar(1.04);
     this.group.add(this.rim);
 
     // arco do "modo tapa" (varredura limitada por graus)
@@ -217,6 +226,11 @@ export class BallView {
     this.tilt = 0;
     this.spinAngle = 0;
     this.rollAngle = 0;     // rolagem real (distância / raio)
+    this.faceSpin = 0;      // o ROSTO roda com a bola (fecha os olhos enquanto rola)
+    this.faceSpinVel = 0;
+    this.rollVel = 0;       // velocidade angular (rad/s) — momento angular
+    this.spinAccum = 0;     // quanto tempo girando rápido (vira tontura)
+    this.dizzyT = 0;        // tontura depois de rolar demais
     this.rollDist = 0;      // poeira a cada pedaço andado
     this.breath = 0;        // respiração parada
     this.onRollDust = null; // callback opcional (o game.js solta a poeira)
@@ -261,9 +275,19 @@ export class BallView {
    * com a mola antiga um "squash(0.34)" mal chegava a 2 % de achatamento — o
    * efeito existia no código e não existia na tela.
    */
-  squash(amount) {
+  /**
+   * Deformação: escala global (mola) + COMPRESSÃO LOCAL com onda viajando.
+   * `dirX/dirY` = de que lado bateu (esfera: direção do contato no espaço do grupo).
+   */
+  squash(amount, dirX = null, dirY = null) {
     this.sq = Math.max(-0.45, Math.min(0.55, this.sq + amount));
     this.sqV += amount * 4.5;
+    // WAVE DE IMPACTO: só quem diz DE QUE LADO bateu (chão, teto, parede) gera
+    // compressão local + onda. Salto/estica passam sem direção → sem onda.
+    if (dirX !== null && dirY !== null && Math.abs(amount) > 0.06) {
+      this.deform.impact(dirX, dirY, Math.min(1, Math.abs(amount) * 1.9));
+    }
+    return this;
   }
 
   setExpression(name) {
@@ -340,12 +364,21 @@ export class BallView {
     const targetTilt = THREE.MathUtils.clamp(-p.vx * 0.016, -0.3, 0.3);
     this.tilt += (targetTilt - this.tilt) * Math.min(1, dt * 9);
     g.rotation.z = this.tilt;
-    // ROLAGEM REAL: ω = v / r. A pele gira pela distância andada, não pelo tempo;
-    // parada, ela para de girar. É a diferença entre "rolar" e "girar sem motivo".
-    this.rollAngle -= ((p.vx || 0) * dt) / this.radius;
+    // ROLAGEM REAL (ω = v/r) com MOMENTO ANGULAR: a pele não obedece instantâneo.
+    // No chão o atrito puxa o giro para v/r (aderência); no ar o giro continua
+    // girando por inércia (é isso que faz o ricochete "agarrar" depois).
+    const groundedNow = p.onGround ?? true;
+    const targetSpin = -(p.vx || 0) / this.radius;
+    const grip = groundedNow ? 16 : 0.9;          // atrito do chão vs arrasto do ar
+    this.rollVel += (targetSpin - this.rollVel) * Math.min(1, dt * grip);
+    this.rollAngle += this.rollVel * dt;
     this.spinAngle = this.rollAngle;
     this.body.rotation.z = this.rollAngle;
     this.body.rotation.y = 0;
+    this.bodyAngle = this.rollAngle;
+
+    // ---- CORPO MOLE: compressão no ponto do impacto + onda viajando ----
+    this.deform.update(dt, this.rollAngle);
 
     // ---- ROSTO CONTÍNUO: controlador de emoção + pintor em canvas ----
     // OS OLHOS SEGUEM A DIREÇÃO DO MOVIMENTO: normaliza a velocidade, mistura
@@ -364,6 +397,7 @@ export class BallView {
       lookX,
       lookY,
       squash: this.sq,
+      spin: this.faceSpin,
     });
     if (this.facePaint.draw(faceState)) this.faceTex.needsUpdate = true;
 
@@ -383,6 +417,28 @@ export class BallView {
     const pitchTarget = THREE.MathUtils.clamp(-(p.vy || 0) * 0.012, -0.2, 0.2);
     this.faceRoll += (rollTarget - this.faceRoll) * Math.min(1, dt * 8);
     this.facePitch += (pitchTarget - this.facePitch) * Math.min(1, dt * 6);
+    // ---- ESTABILIZADOR DO ROSTO ----
+    // Rolando, o rosto gira com o corpo (a cara é pintada na bola). Parando, ele
+    // volta para a posição legível por uma mola — sempre termina de pé.
+    const rollingFast = groundedNow && Math.abs(p.vx || 0) > 3.4;
+    const spinTarget = rollingFast ? this.rollVel * 0.55 : 0;   // parada → o giro do rosto morre
+    this.faceSpinVel += (spinTarget - this.faceSpinVel) * Math.min(1, dt * (rollingFast ? 6 : 2.6));
+    this.faceSpin += this.faceSpinVel * dt;
+    if (!rollingFast) {
+      // desenrola para o múltiplo de 2π mais próximo (cara de pé, sem "volta" brusca)
+      const full = Math.PI * 2;
+      const near = Math.round(this.faceSpin / full) * full;
+      this.faceSpin += (near - this.faceSpin) * Math.min(1, dt * 9);
+      this.faceSpinVel *= Math.pow(0.02, dt);
+    }
+    // girou demais? fica tonto por ~0.9 s quando finalmente parar
+    this.spinAccum = Math.abs(this.faceSpinVel) > 7 ? this.spinAccum + dt : Math.max(0, this.spinAccum - dt * 2.4);
+    if (this.spinAccum > 0.75 && !rollingFast && this.dizzyT <= 0) {
+      this.dizzyT = 0.9;
+      this.spinAccum = 0;
+      this.face.set('dizzy', 1);
+    }
+    if (this.dizzyT > 0) this.dizzyT = Math.max(0, this.dizzyT - dt);
     this.eyeMesh.rotation.z = this.faceRoll - this.tilt * 0.25;
     this.eyeMesh.rotation.x = this.facePitch;
     if (this.eyeShake > 0) {

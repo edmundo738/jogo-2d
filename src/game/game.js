@@ -610,8 +610,10 @@ export class Game {
     const strength = Math.min(1, Math.abs(impact) / 26);
     p.react(strength > 0.5 ? 'landHard' : 'land');
     // absorver (segurando salto) achata mais; super quique já estica
-    this.ball.squash(flags.canBounce ? -0.18 : 0.16 + strength * 0.22 + (flags.absorbed ? 0.12 : 0));
-    if (Math.abs(impact) > 10) this.ball.blink();   // aterragem forte: olho fecha
+    // o impacto vem de BAIXO: a compressão nasce no pólo inferior da esfera
+    this.ball.squash(flags.canBounce ? -0.18 : 0.16 + strength * 0.22 + (flags.absorbed ? 0.12 : 0), 0, -1);
+    if (Math.abs(impact) > 16) this.ball.face.wince(Math.min(1, strength + 0.3));
+    else if (Math.abs(impact) > 10) this.ball.blink();   // aterragem forte: olho fecha
     if (Math.abs(impact) > 8) {
       audio.sfx('land');
       this.particles.burst('dust', p.x, p.y - p.r, 4 + Math.round(strength * 10), {
@@ -636,8 +638,9 @@ export class Game {
   /** QUIQUE NATURAL: a bola caiu e voltou a subir (física de bola, sem apertar nada) */
   onBounce(p, impact, n = 1) {
     const strength = Math.min(1, impact / 24);
-    this.ball.squash(0.1 + strength * 0.26);
-    if (impact > 9) this.ball.blink();   // fecha o olho no toque
+    this.ball.squash(0.1 + strength * 0.26, 0, -1);
+    if (impact > 15) this.ball.face.wince(strength);       // >< no pico da compressão
+    else if (impact > 9) this.ball.blink();                // fecha o olho no toque
     this.particles.burst('dust', p.x, p.y - p.r, 3 + Math.round(strength * 8), {
       color: this.level.biome.metal.light,
       spread: 1.6 + strength * 2.4,
@@ -657,7 +660,7 @@ export class Game {
   /** baque de cabeça no teto: a bola volta para baixo (física de bola) */
   onCeilingBounce(p, impact) {
     const strength = Math.min(1, impact / 24);
-    this.ball.squash(-(0.1 + strength * 0.16));
+    this.ball.squash(-(0.1 + strength * 0.16), 0, 1);   // impacto no TETO
     this.particles.burst('dust', p.x, p.y + p.r, 5, {
       color: this.level.biome.metal.light,
       spread: 1.8 + strength * 2,
@@ -667,6 +670,54 @@ export class Game {
     });
     audio.sfx('bounce', { pitch: 0.82 });
     this.stage.addShake(0.12 + strength * 0.14);
+  }
+
+  /**
+   * RICOCHETE: reflexão exata na parede (V_saída = V_entrada − (1+e)(V·n)n).
+   * Encadear ricochetes acende combo, acelera a bola e vira "pingue-pongue".
+   */
+  onRicochet(p, speed, n = 1, side = 1, rough = false) {
+    const strength = Math.min(1, speed / 16);
+    // esticada no eixo do movimento (a bola saiu disparada da parede)
+    this.ball.squash(-0.12 - strength * 0.12, -side, 0);
+    const sc = this.stage.worldToScreen(p.x, p.y + 1.1);
+    this.particles.burst('spark', p.x + side * p.r, p.y, 4 + Math.round(strength * 8), {
+      color: this.level.biome.accent,
+      spread: 2.4 + strength * 3,
+      life: 0.26,
+      directionless: false,
+      dir: -side,
+      grav: 1.2,
+    });
+    this.particles.burst('dust', p.x + side * p.r, p.y, 3, {
+      color: this.level.biome.metal.light,
+      spread: 1.6,
+      life: 0.24,
+      grav: 2.4,
+      directionless: true,
+    });
+    // parede áspera faz um som seco; lisa faz um "ping" metálico
+    audio.sfx('ricochet', { pitch: (rough ? 0.9 : 1.25) + Math.min(0.5, (n - 1) * 0.11) });
+    if (n >= 2) {
+      this.ui.floater(n >= 4 ? `PING-PONG x${n}` : `RICOCHETE x${n}`, sc.x, sc.y, 'good');
+      this.particles.ring(p.x + side * p.r, p.y, 1.2 + n * 0.5, this.level.biome.accent, 0.3);
+      this.stage.addShake(0.1 + n * 0.05);
+      if (n >= 3) this.hitstop(0.018);
+    }
+  }
+
+  /** MINI-QUIQUES: a sequência "trrrrr" de bola de pingue-pongue na mesa */
+  onMicroBounce(p, impact, n = 1) {
+    this.ball.squash(0.06 + Math.min(0.16, impact * 0.04), 0, -1);
+    this.particles.burst('dust', p.x, p.y - p.r, 2, {
+      color: this.level.biome.metal.light,
+      spread: 1.1,
+      life: 0.2,
+      grav: 3,
+      directionless: true,
+    });
+    // tom SOBE a cada mini-quique: "trrrrr-pum"
+    audio.sfx('tick', { pitch: 0.9 + n * 0.13 });
   }
 
   /** RESTITUTION: apertou salto no instante da aterragem → quique ganho */
@@ -695,7 +746,7 @@ export class Game {
       grav: 2.6,
       directionless: true,
     });
-    this.ball.squash(0.12);
+    this.ball.squash(0.12, dir, -0.35);   // batida lateral
     audio.sfx('skid');
   }
 

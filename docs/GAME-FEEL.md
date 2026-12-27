@@ -201,6 +201,86 @@ if (this.mood === 'dead' && mood !== 'dead') { /* aceita na hora */ }
 
 ---
 
+## 5.3 Física de verdade: corpo mole, reflexão exata, spin e pingue-pongue
+
+![física da bola](fisica-bola.png)
+
+### 5.3.1 Corpo mole no ponto de contacto (`src/game/deform.js`)
+
+A escala do grupo achatava a esfera **inteira** por igual (efeito adesivo). Agora
+a malha é deformada **vértice a vértice** por um campo radial:
+
+```js
+// por vértice: direção no espaço do GRUPO (a malha gira com a rolagem)
+disp = dent + wave + bulge
+dent  = −0.17·amp·exp(−(ang/0.62)²)·exp(−t·6.5)      // compressão ONDE bateu
+wave  = +0.075·amp·e^(−2.6t)·cos(5.2·(ang − 5.6t))·e^(−|front|·1.5)
+bulge = +0.035·amp·exp(−3.2t)·(1 − exp(−(ang/1.15)²)) // contrapressão
+disp -= média(disp)                                  // VOLUME PRESERVADO
+```
+
+| Propriedade | Medição (`fisica.test.mjs`) |
+|---|---|
+| Compressão localizada | pólo do impacto a **92.9 %** do raio; lado oposto a **102.8 %** |
+| Onda viaja | pico de deformação a 2.2 rad chega com **0.48 s** de atraso e oscila (**2 inversões**) |
+| Volume | raio médio **1.0000** (1ª ordem: onde amassa, o resto infla) |
+| Recuperação | volta a esfera perfeita em ~1.1 s (desvio **0.00 %**) |
+| Custo | 1 107 vértices + `computeVertexNormals` só enquanto há impacto |
+
+Todas as cascas (corpo, contorno de tinta, rim, luz de chão) usam a **mesma
+geometria**, então o contorno amassa junto — nada descola.
+
+### 5.3.2 Ricochete com ângulo exato (`player.js`)
+
+```
+V_saída = V_entrada − (1+e)(V_entrada · n)n
+```
+
+| Peça | Valor |
+|---|---|
+| Parede **lisa** (metal, portão) | `e = 0.86` → devolve 86 % da velocidade |
+| Parede **áspera** (caixote, terra) | `e = 0.62` + come 60 % do giro |
+| Velocidade mínima | `RICOCHET_MIN 4.5` u/s |
+| Regra de controlo | segurando a direção **contra** a parede você gruda (sobe/wall jump); o ricochete só sai nesse caso acima de 9 u/s |
+| Combo | ricochetes encadeados em < 0.9 s contam; `x2` acende floater + anel, `x3` dá hitstop |
+| Prémio | cada ricochete **devolve o salto aéreo** (`jumpsUsed = 0`) |
+
+### 5.3.3 Spin → linear e efeito Magnus
+
+| Sistema | Regra | Efeito medido |
+|---|---|---|
+| Giro no chão | `spin → vx/r` a 14/s (rolar sem escorregar) | `spin 12.4` a 7.6 u/s |
+| Giro no ar | perde 50 %/s | mantém o giro do embalo |
+| Spin → impulso na parede | `vy += clamp(spin·r·k, ±4.5)` (`k` 0.34 áspera / 0.18 lisa) | topspin **+1.71**, backspin **−2.62** |
+| Magnus no ar | `vy −= 0.02·spin·vx·dt` (limite 10) | topspin cai em **0.53 s**, backspin em **0.55 s** |
+| Spin → linear no quique | `vx += (spin·r − vx)·0.15` | topspin "agarra" e sai para a frente |
+
+### 5.3.4 Mini-quiques de alta restituição (pingue-pongue)
+
+Chegou **rasante e rápido** (`|vx| > 8.4`, impacto 1.2–4.6) → em vez de assentar,
+a bola faz até **4 saltinhos decrescentes** ("trrrrr-pum"), cada um com som
+`tick` de tom a subir. Correndo normal (7.6) **nunca** dispara — não atrapalha o
+platforming.
+
+O arrasto no ar também mudou: antes comia ~90 %/s da velocidade horizontal (matava
+ricochete e arremesso); agora perde ~34 %/s — a bola mantém o embalo no ar.
+
+### 5.3.5 Olhos: velocidade, giro e wince
+
+| Técnica | Regra |
+|---|---|
+| **Squint por velocidade** | `blink = clamp((v − 2.6)/3.4)` no chão → parado aberto, andando semicerra, correndo **fechado**; no ar volta a abrir |
+| **Rosto gira ao rolar** | o desenho do rosto roda **dentro do canvas** (decálque na bola), 0.55× a rolagem; parado, desenrola para a volta inteira mais próxima (fica de pé) |
+| **Dizzy** | girou > 7 rad/s por 0.75 s → humor `dizzy` por 0.9 s ao parar |
+| **Wince (`><`)** | impacto forte (aterragem > 16, quique > 15) aperta os olhos por 0.14 s (`eyeMood: 'land'`) |
+| **Impact blink** | impactos médios (> 10) fecham os olhos no toque |
+
+A malha dos olhos **não** gira (só o desenho): girar a malha jogaria o casquete
+para o lado do globo e os olhos sairiam de vista — o teste `bola.test.mjs` garante
+que `eyeMesh.rotation.z` não muda e que o desenho muda.
+
+---
+
 ## 6. O pedido literal: "olhos seguem a direção do movimento com uma pequena inclinação"
 
 ```js
@@ -232,13 +312,14 @@ ok pitch do rosto responde à queda (0.189 rad)
 
 | Suíte | O que cobre |
 |---|---|
-| `bola.test.mjs` (22) | pele pixel art, **rolagem ω=v/r**, parada não gira, **morrer→renascer sem X**, piscada (fecha 4 frames e abre), pisca sozinha, bioma, respiração, poeira |
+| `fisica.test.mjs` (25) | corpo mole (contact-point), onda com atraso e oscilação, volume, reflexão e=0.86/0.62, spin transfer, Magnus, mini-quiques, giro v/r |
+| `bola.test.mjs` (30) | pele pixel art, **rolagem ω=v/r**, parada não gira, **morrer→renascer sem X**, piscada (fecha 4 frames e abre), pisca sozinha, bioma, respiração, poeira |
 | `feel.test.mjs` (35) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, **quique natural + restituição + quique de teto**, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
 | `mech.test.mjs` | manivela, arremesso, quique, inimigos |
 | `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
 | demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
 
-**16/16 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
+**17/17 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
 
 ---
 

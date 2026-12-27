@@ -93,6 +93,8 @@ export class FaceController {
     this.blinkP = -1;
     this.doubleBlink = false;
     this.locoClose = 0;
+    this.winceT = 0;
+    this.winceAmt = 0;
     this.look = { x: 0, y: 0 };
     this.time = 0;
     this.blink = 0;
@@ -134,6 +136,13 @@ export class FaceController {
   revive() {
     this.reset();
     this.blinkWait = 0.35;      // pisca logo depois de voltar (acorda)
+    return this;
+  }
+
+  /** aperta os olhos (><) por 0.14 s: usado na compressão máxima do impacto */
+  wince(strength = 1) {
+    this.winceAmt = clamp(strength, 0, 1);
+    this.winceT = 0.14;
     return this;
   }
 
@@ -211,9 +220,17 @@ export class FaceController {
       }
     }
 
-    // olhos semifeixados correndo
-    const loco = (ctx.grounded ?? true) && (ctx.speed || 0) > 5.6 && this.mood !== 'happy' && this.mood !== 'grin';
-    this.locoClose = damp(this.locoClose, loco ? 0.3 : 0, 11, dt);
+    // OLHOS PELA VELOCIDADE (o "vento no rosto"): parado aberto, andando
+    // semicerra, correndo fecha. Só no chão — no ar os olhos voltam (dá para ler
+    // a reação do salto/quique). Alegria não fecha.
+    const sp = ctx.speed || 0;
+    const ground = ctx.grounded ?? true;
+    const noSquint = this.mood === 'happy' || this.mood === 'grin' || this.mood === 'dead';
+    const alvoClose = ground && !noSquint ? clamp((sp - 2.6) / 3.4, 0, 1) : 0;
+    this.locoClose = damp(this.locoClose, alvoClose, 12, dt);
+
+    // wince: 0.14 s de >< no pico da pancada
+    if (this.winceT > 0) this.winceT = Math.max(0, this.winceT - dt);
 
     // olhar rápido (a pupila chega antes do corpo terminar de girar)
     this.look.x = damp(this.look.x, clamp(ctx.lookX || 0, -1, 1), 30, dt);
@@ -221,8 +238,12 @@ export class FaceController {
 
     this.blink = clamp(Math.max(blink, this.locoClose, this.staticBlink || 0), 0, 1);
 
+    const wince = this.winceT > 0 && this.winceAmt > 0.35 && this.mood !== 'dead';
     return {
       mood: this.mood,
+      spin: ctx.spin || 0,      // rolagem: o rosto gira DENTRO do desenho
+      eyeMood: wince ? 'land' : this.mood,   // 'land' = >< (o pintor já sabe)
+      wince: wince ? this.winceAmt : 0,
       time: this.time,
       blink: this.blink,
       pupilX: this.look.x,

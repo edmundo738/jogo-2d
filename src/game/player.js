@@ -43,6 +43,15 @@ const RESTITUTION = 0.52;
 const REST_MIN_MOVE = 18;   // correndo/controlando: só quedas grandes quicam
 const REST_MIN_IDLE = 4;    // parada (caindo reto): quica mais fácil — é uma bola
 const REST_CAP = 0.9;
+// ---- RICOCHETE / GIRO / PINGUE-PONGUE ----
+const RICOCHET_MIN = 4.5;   // abaixo disso a parede só te para
+const REST_SMOOTH = 0.86;   // parede lisa (metal, portão): devolve quase toda a energia
+const REST_ROUGH = 0.62;    // parede áspera (caixote, terra): morde e freia
+const SPIN_GRIP = 14;       // aderência chão → giro (rolar sem escorregar)
+const MAGNUS_K = 0.02;      // força de Magnus (spin × velocidade = curva no ar)
+const MAGNUS_MAX = 10;
+const MICRO_MIN_VX = 8.4;   // mini-quiques só a partir desta velocidade
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export class Player {
   constructor(ctx) {
@@ -106,6 +115,11 @@ export class Player {
     this.bounceN = 0;        // quantos quiques naturais nesta queda (para o som/dust)
     this.noJumpCut = 0;      // quique NÃO é salto: não sofre o corte de altura
     this.rollBob = 0;        // fase do 'saltitar' visual enquanto rola
+    // física de bola
+    this.spin = 0;           // velocidade angular (rad/s): positivo = rolando para a frente
+    this.ricoT = 0;          // janela do combo de ricochete
+    this.ricoN = 0;          // quantos ricochetes encadeados
+    this.microN = 0;         // mini-quiques seguidos (pingue-pongue)
     this.turnDir = 0;
   }
 
@@ -396,10 +410,15 @@ export class Player {
       }
       const accel = this.onGround ? ACCEL_GROUND : ACCEL_AIR * (this.airControl || 1);
       this.vx += Math.max(-accel * dt, Math.min(accel * dt, target - this.vx));
-    } else {
-      const friction = this.onGround ? 11 : 2.4;
-      this.vx *= Math.pow(0.001, dt * friction * 0.35);
+    } else if (this.onGround) {
+      // no chão, sem input, para depressa (é o freio do jogador)
+      this.vx *= Math.pow(0.001, dt * 11 * 0.35);
       if (Math.abs(this.vx) < 0.15) this.vx = 0;
+    } else {
+      // NO AR a bola mantém o embalo: o arrasto antigo (2.4) comia ~90 % da
+      // velocidade por segundo e matava ricochete, arremesso e mini-quiques.
+      this.vx *= Math.pow(0.5, dt * 0.6);
+      if (Math.abs(this.vx) < 0.1) this.vx = 0;
     }
 
     /* ---------------- gravidade ---------------- */
@@ -416,6 +435,12 @@ export class Player {
         this.vy = Math.max(this.vy, -4.2);
       }
       this.vy = Math.max(this.vy - g * dt, -MAX_FALL * (this.fallScale || 1));
+      // EFEITO MAGNUS: a bola girando curva o voo (topspin mergulha, backspin
+      // flutua). Só no ar e com giro de verdade — no chão quem manda é o atrito.
+      if (!this.onGround && Math.abs(this.spin) > 0.6) {
+        const mag = clampN(MAGNUS_K * this.spin * this.vx, -MAGNUS_MAX, MAGNUS_MAX);
+        this.vy -= mag * dt;
+      }
     }
 
     /* ---------------- carregar plataformas móveis ---------------- */
@@ -427,6 +452,7 @@ export class Player {
     /* ---------------- colisão ---------------- */
     const wasGround = this.onGround;
     const prevVy = this.vy;
+    const preVx = this.vx;
     if (!this.climbing) {
       const preVy = this.vy;
       collide(this, level.activeSolids, dt, this.contacts);
@@ -456,10 +482,33 @@ export class Player {
       if (this.contacts.wall !== 0) {
         this.wallDir = this.contacts.wall;
         this.wallTimer = 0.18;
+        const hitSpeed = Math.abs(preVx);
         if (this.thrown) {
           this.vx = -this.vx * 0.82;
           ctx.onWallBounce(this, this.contacts.impact);
           this.throwBounces = Math.min(2, (this.throwBounces || 0) + 1);
+        } else if (!this.onGround && !this.climbing && !this.charging &&
+                   hitSpeed > RICOCHET_MIN && this.ricoT <= 0 &&
+                   // segurando a direção CONTRA a parede você "gruda" (sobe e faz
+                   // wall jump); o ricochete é para quem bate nela de raspão/projétil
+                   (!(dirX !== 0 && Math.sign(dirX) === this.contacts.wall) || hitSpeed > 9)) {
+          // RICOCHETE: V_saída = V_entrada − (1+e)(V_entrada · n) n
+          // (parede vertical: troca o sinal de vx e aplica a restituição)
+          const solid = this.contacts.wallSolid;
+          const rough = !solid || solid.tag === 'crate' || solid.tag === 'terrain';
+          const e = rough ? REST_ROUGH : REST_SMOOTH;
+          const rr = this.r || 0.42;
+          this.vx = -preVx * e;
+          // SPIN → IMPULSO TANGENCIAL: topspin sobe pela parede, backspin desce
+          const kick = clampN(this.spin * rr * (rough ? 0.34 : 0.18), -4.5, 4.5);
+          this.vy += kick;
+          this.spin *= rough ? 0.4 : 0.75;   // o atrito come parte da rotação
+          this.ricoN = this.ricoT > 0 ? this.ricoN + 1 : 1;
+          this.ricoT = 0.9;
+          this.jumpsUsed = 0;                // ricochete devolve o salto aéreo
+          this.microN = 0;
+          this.react('focus');
+          if (ctx.onRicochet) ctx.onRicochet(this, hitSpeed, this.ricoN, this.contacts.wall, rough);
         }
       } else {
         this.wallDir = 0;
@@ -524,14 +573,48 @@ export class Player {
         this.contacts.ground = false;
         this.jumpsUsed = 0;             // quicar NÃO gasta salto
         this.bounceN = Math.min(6, (this.bounceN || 0) + 1);
+        // SPIN → VELOCIDADE LINEAR: topspin "agarra" e sai para a frente
+        this.vx += (this.spin * (this.r || 0.42) - this.vx) * 0.15;
+        this.spin *= 0.9;
         this.noJumpCut = 0.5;   // deixa o quique subir inteiro (senão morre no 1º frame)
         if (ctx.onBounce) ctx.onBounce(this, impact, this.bounceN);
+      } else if (
+        !wasGround && !this.thrown && this.microN < 4 &&
+        Math.abs(preVx) > MICRO_MIN_VX && impact > 1.2 && impact < 4.6
+      ) {
+        // MINI-QUIQUES DE ALTA RESTITUIÇÃO (efeito pingue-pongue na mesa):
+        // chegou rápido e rasante → uma sequência rápida e decrescente de
+        // saltinhos, em vez de assentar de uma vez.
+        this.vy = Math.min(impact * 0.6 + 1.1, 5.2);
+        this.y += 0.02;
+        this.onGround = false;
+        this.contacts.ground = false;
+        this.jumpsUsed = 0;
+        this.noJumpCut = 0.22;
+        this.microN++;
+        this.bounceN = Math.min(6, (this.bounceN || 0) + 1);
+        if (ctx.onMicroBounce) ctx.onMicroBounce(this, impact, this.microN);
       } else if (wasGround) {
         this.bounceN = 0;
+        this.microN = 0;
       }
       this.lastGroundY = this.y;
     } else {
       this.coyote = Math.max(0, this.coyote - dt);
+    }
+
+    /* ---------------- giro (spin) ---------------- */
+    // No chão o atrito prende o giro ao deslocamento (rolar sem escorregar);
+    // no ar o giro continua por inércia e é o que faz o ricochete "agarrar".
+    {
+      const rr = this.r || 0.42;
+      if (this.onGround) {
+        this.spin += (this.vx / rr - this.spin) * Math.min(1, dt * SPIN_GRIP);
+      } else {
+        this.spin *= Math.pow(0.5, dt);
+      }
+      if (this.ricoT > 0) this.ricoT = Math.max(0, this.ricoT - dt);
+      if (this.onGround) this.ricoN = 0;
     }
 
     /* ---------------- chão para a sombra ---------------- */
