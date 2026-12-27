@@ -83,11 +83,12 @@ mesma história, sem virar metralhadora. (Temos `sfx`, dá para acoplar igual.)
 | Lição | Onde |
 |---|---|
 | 2.1 rosto contínuo | `src/art/face.js` (pintor) + `src/game/face.js` (controlador) |
+| 2.1b **porte do `AnimeFacePainter`** | `src/art/face.js`: `traceEyeContour` / `drawClippedEye` / `drawBrows` / `drawActionAccents` / `drawMouth` copiados na ideia (olho bezier → clip → íris → cílio), parâmetros por humor (`rx, ry, topClip, botClip, pupilScale, slant`), boca por humor com dentes/língua recortados — **sem nenhum PNG de olho** |
 | 2.2 prioridade + minHold | `FaceController.set()` + `MOOD_PRI` |
 | 2.3 ponte de alívio | `FaceController.relief` |
-| 2.4 velocidades por camada | `damp()` por canal (pálpebra 26, arco 20, sobrancelha easeOutBack 0.11 s) |
+| 2.4 velocidades por camada | `damp()` por canal (pupila 30, sobrancelha easeOutBack 0.11 s, piscada 8.2/s) |
 | 2.5 piscar irregular | `blinkWait` 1.6–4.8 s + 22 % dupla |
-| 2.6 olhos semifechados correndo | `locoClose` (0.32 quando `speed > 5.6`) |
+| 2.6 olhos semifechados correndo | `locoClose` (`blink 0.30` quando `speed > 5.6`) |
 | 2.7 redesenho por chave | `FacePainter.lastKey` |
 | extra: rosto nunca derruba o jogo | `try/catch` no pintor (contexto 2D incompleto → desliga o rosto) |
 

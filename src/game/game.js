@@ -189,10 +189,6 @@ export class Game {
     this.particles = new Particles(this.stage.scene);
     this.levelView = new LevelView(this.stage);
     this.ball = new BallView(this.stage.scene, 0.42);
-    // camada de olhos desenhada (assets gerados) — se falhar, fica na pixel art
-    this.ball.loadEyes().then((ok) => {
-      if (ok) console.log('[olhos] camada desenhada carregada');
-    });
     this.buildAimDots();
     this.player = new Player(this);
     this.ui = new UI(document.getElementById('ui'), {

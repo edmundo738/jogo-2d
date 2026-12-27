@@ -1,41 +1,40 @@
 # Olhos, expressões e o sistema de reação (game feel / juice / taste)
 
-A bola deixou de ter um rosto pintado no código e passou a ter uma **camada própria de olhos**,
-com arte gerada + sobrancelhas animáveis desenhadas por código, e um **diretor de reações** que
-decide qual cara o personagem faz em cada evento do jogo.
+O rosto da bola **é código**. Não existe mais PNG de olho nem folha de expressões: existe um
+**pintor** que desenha o olho com curvas e um **controlador** que decide os números do rosto
+(humor, abertura, olhar, sobrancelha, marcas). O desenho é o **porte do `AnimeFacePainter` do
+projeto `Solve-Me-`** (estudo em `docs/ESTUDO-SOLVE-ME.md`).
 
 ![humores na bola](rosto-preview.png)
 
-> **Reescrito depois do estudo do `Solve-Me-`** (`docs/ESTUDO-SOLVE-ME.md`): a primeira versão
-> trocava **13 PNGs** de expressão. Funcionava, mas cada arte tinha olho de tamanho/posição
-> diferente e a sobrancelha vinha "assada" na imagem — resultado: rosto inconsistente e sem
-> animação. Agora é **um rosto só**, pintado num canvas com parâmetros contínuos. As duas linhas
-> acima são o mesmo rosto em 12 humores (110 px e 56 px = tamanho real no jogo).
+> A imagem acima é o rosto real, pintado pelo nosso `src/art/face.js`, composto na bola a **110 px**
+> (linha de cima, tamanho de tela grande) e **56 px** (linha de baixo, tamanho real no celular).
+> Os 12 humores, na ordem: `calm focused determined happy grin smug hurt shock dizzy nervous wink dead`.
 
 ---
 
-## 1. Padrões lidos nas folhas de referência (anime/manga)
+## 1. De onde vem e o que veio de lá
 
-As três folhas que você mandou (freepik a cores, estudo a lápis de "olhos furiosos/debochados"
-e a folha de variações) mostram que o rosto não muda por detalhe: muda por **quatro eixos**.
-Isso virou a gramática do nosso sistema:
+Do `faceRenderer.ts` do `Solve-Me-` vieram as ideias, não o arquivo:
 
-| Eixo | Neutro | Para baixo/no centro | Para cima/fora |
-|---|---|---|---|
-| **Sobrancelha** | reta, leve arco | ponta de dentro desce → **raiva / foco** | ponta de dentro sobe → **preocupação / tristeza** |
-| **Pálpebra superior** | aberta | baixa e reta → **smug / cansaço**; em V → **dor** | arco ^ → **feliz**; altíssima → **surpresa** |
-| **Pupila / íris** | normal | mínima → **choque**; espiral → **tonto**; X → **morto** | grande + brilho → **curiosidade / energia** |
-| **Marcas** | — | — | gota de suor (**nervoso**), faísca (**determinação**), brilho (**combo**) |
+| Do original | No nosso |
+|---|---|
+| olho = **contorno bezier** (`traceEyeContour`) → branco → **clip** → íris/pupila/brilho → contorno grosso + cílio por cima | igual (`drawClippedEye`) |
+| **parâmetros por humor**: `rx, ry, topClip, botClip, pupilScale, slant, jx, jy` | igual (`drawEyePair`) |
+| sobrancelha = `translate` + **`rotate(±angle)`** + `yOff` (raiva/preocupação) | igual (`drawBrows`) |
+| marcas de ação: sombra sob o olho + 2 riscos no nariz | igual (`drawActionAccents`) |
+| boca **por humor** (sorriso com dentes e língua recortados) | igual (`drawMouth`) |
+| redesenho só quando a **chave quantizada** muda | igual (`draw()` com cache) |
+| piscada por arco, `blinkFactor > 0.72` fecha os dois olhos | igual |
+| `AnimeFacePainter` desenhava com **textura de pele/personagem** de fundo | aqui o rosto é **transparente** e vira textura do casquete da bola |
 
-Três regras que vieram das folhas e foram seguidas à risca:
+Diferenças conscientes:
 
-1. **Traço com peso:** a sobrancelha é grossa na ponta de dentro e fina na de fora (tufo). Isso é
-   o que faz ler "manga" em 40 px de tela — por isso o `tapered()` desenha polígono com curva, não
-   `stroke` de espessura fixa.
-2. **Sobrancelha manda mais que o olho:** dá para trocar a emoção inteira só inclinando ela. Por
-   isso ela é **código** (animável) e o olho é **arte** (bonito).
-3. **Nada de simetria perfeita na emoção forte:** em `smug`, `wink` e `dead` as duas sobrancelhas
-   têm inclinações diferentes — é o que a folha 2 mostra e é o que evita cara de "emoji".
+- **íris azul** (`#2f6ad0` / `#16307a`) em vez do marrom deles — é a identidade que a bola já tinha;
+- curvas são **amostradas em polilinha** (`quad`/`cubic` com `lineTo`), então o mesmo arquivo roda no
+  canvas do jogo **e** em teste headless sem `quadraticCurveTo`;
+- humores renomeados para o vocabulário do jogo (`normal → calm`, `focus → focused`, etc.) e
+  `land`/`hurt` separados (dor = `> <` + lágrima; força = squint dos dois olhos).
 
 ---
 
@@ -43,49 +42,49 @@ Três regras que vieram das folhas e foram seguidas à risca:
 
 ```
 corpo        art-src/bola-vermelha.png       esfera vermelha (PNG transparente)
-olho base    src/assets/olho-base.png        arte gerada: esclera + íris + cílios
-pintor       src/art/face.js                 desenha o rosto no canvas 512x320
-controlador  src/game/face.js                emoção → parâmetros (prioridade/histerese/piscar)
+pintor       src/art/face.js                 desenha o rosto num canvas 512x320 (sem asset)
+controlador  src/game/face.js                emoção → números (prioridade/histerese/piscar)
 malha 3D     src/game/ball.js                casquete esférico + textura do canvas
 diretor      src/game/player.js REACTIONS    evento do jogo → emoção
 ```
 
-**Canais contínuos do rosto** (nada de trocar imagem):
+**Canais que o controlador entrega ao pintor** (tudo contínuo, nada de trocar imagem):
 
 | Canal | O que faz | Velocidade |
 |---|---|---|
-| `lid` | abertura da pálpebra (1 → 0) | rápida (26) |
-| `arc` | curvatura do olho fechado (^ feliz ↔ v dor) | rápida (20) |
-| `browAngle` | −1 preocupado … +1 raiva | mola `easeOutBack` 0.11 s |
-| `browLift` | sobrancelha sobe/desce | idem |
-| `lookX/lookY` | olhar (mira + velocidade) | muito rápida (30) |
-| `eyeScale` | arregalar (choque) | média (18) |
-| `sweat / tear / sparkle / vein / spiral / xEyes / wink` | marcas | fade 9–16 |
-| `squash` | acompanha a deformação do corpo | instantânea |
+| `blink` | 0 aberto … 1 fechado (arco de cílio em `> 0.72`) | rápida (8.2 ciclos/s de piscada) |
+| `pupilX / pupilY` | olhar (mira + velocidade + queda) | muito rápida (30) |
+| `browAngle` | negativo = raiva (ponta de dentro desce) … positivo = preocupação | mola `easeOutBack` 0.11 s |
+| `browLift` | sobrancelha sobe/desce, em pixels do rosto | idem |
+| `squashY` | acompanha a deformação do corpo (achata o rosto) | instantânea |
+| `sweat / tear / sparkle` | gota, lágrima, faíscas | fade 9–16 |
+| `time` | relógio do rosto (espirais do tonto, tremida do nervoso, respiração) | — |
 
-A pálpebra funciona por `destination-out`: fecha o olho **apagando** a arte acima da curva e
-redesenhando a linha do cílio. Assim o olho que fecha é exatamente o mesmo que estava aberto —
-é isso que dá consistência.
+Pontos de consistência que custaram caro e agora são regra:
 
-Sem PNG (teste headless, asset quebrado) o pintor desenha um olho simples; se o contexto 2D for
-incompleto, ele **se desliga sozinho** com aviso — o rosto nunca derruba o jogo.
+1. **um pintor só** para todos os humores → mesmo centro, mesma escala, mesmo alinhamento;
+2. **nada é desenhado por cima do rosto**: o brilho especular fica atrás (o bug do "algo cobre os
+   olhos" era um plano aditivo de 0.5 u com `renderOrder` maior);
+3. o rosto é **casquete esférico** (não plano) para acompanhar a curvatura da bola;
+4. se o contexto 2D não existir ou falhar, o pintor **se desliga sozinho** (`broken`) e o jogo segue.
 
 ---
 
 ## 3. Humores e quando cada um aparece
 
-| Humor | Cara | Disparado por |
+| Humor | Cara (parâmetros) | Disparado por |
 |---|---|---|
-| `calm` | olhos abertos, sobrancelha neutra | repouso |
-| `focused` | olho apertado, sobrancelha em V | mirar/carregar, tapa, queda pesada, correr |
-| `determined` | sobrancelha colada + faísca | **carga cheia** (≥98 %) |
-| `happy` / `grin` | olhos fechados em ^ (grin com brilhos) | moeda, manivela / **combo** de moedas |
-| `smug` | pálpebra baixa | acertou ou matou inimigo |
-| `hurt` | olho apertado em v + lágrima | dano |
-| `shock` | olho arregalado (escala 1.14) | arremesso, pouso forte |
-| `dizzy` | espirais girando | atordoamento |
-| `nervous` | sobrancelha preocupada + gota de suor | vida ≤ 34 % |
-| `wink` | um olho fechado | vitória/reserva |
+| `calm` | olho 76×66, `topClip .22`, sobrancelha neutra | repouso |
+| `focused` | olho 76×62, `topClip .28`, `slant .24` | mirar/carregar, tapa, correr |
+| `determined` | os dois olhos em squint `topClip .34`/`slant .36` + riscos no nariz | **carga cheia** (≥98 %), chefe |
+| `happy` | olho 76×80 `botClip .2`, pupil 1.08 + faísca | moeda, manivela |
+| `grin` | idem, boca mais larga + mais faíscas | **combo** de moedas |
+| `smug` | `topClip .44` (pálpebra caída), olhar passeando | acertou ou matou inimigo |
+| `hurt` | `> <` apertado + lágrima + boca de dor | dano |
+| `shock` | olho 80×86, pupila 0.42 (miúda) | arremesso, pouso forte |
+| `dizzy` | espirais girando (sentidos opostos) | atordoamento |
+| `nervous` | pupila trémula (`sin(time*40)`) + gota de suor | vida ≤ 34 % |
+| `wink` | olho direito fechado com cílios, esquerdo aberto | vitória/reserva |
 | `dead` | X nos olhos | morte |
 
 ---
@@ -96,12 +95,13 @@ incompleto, ele **se desliga sozinho** com aviso — o rosto nunca derruba o jog
 react(name) // evento → expressão, tempo e PRIORIDADE
 ```
 
-- **Prioridade** impede que uma reação pequena corte uma grande: pouso (1) não derruba dano (9);
-  arremesso (6) não derruba morte (99).
-- **Anti-repetição:** a mesma reação não re-dispara em sequência imediata (senão parece bug e não
-  emoção) — fica um cooldown de 80 % da duração.
-- **Decaimento:** quando o `exprT` acaba, o `update` volta para a expressão de estado
-  (dor > foco > velocidade alta > normal).
+O `FaceController` (porte do `facialController.ts`) aplica o mesmo desenho de camadas:
+
+- **prioridade** — impacto (1) > ação (2) > perigo (3) > base (4): pouso não derruba dano, moeda não
+  derruba morte;
+- **histerese + tempo mínimo** — a cara não fica piscando por um frame de física;
+- **ponte de alívio** — sair de dor/pânico passa por um suspiro antes do normal;
+- **camadas em velocidades diferentes** — pupila 30, sobrancelha com mola, pálpebra rápida.
 
 Tabela atual (18 eventos):
 
@@ -110,11 +110,11 @@ Tabela atual (18 eventos):
 | `coin` | happy | 3 | 0.45 s |
 | `combo` | grin | 4 | 0.55 s |
 | `hitEnemy` / `killEnemy` | smug | 4 / 5 | 0.40 / 0.65 s |
-| `tapa` | focus | 2 | 0.22 s |
-| `crank` / `crankTurn` / `crankDone` | happy / determined / grin | 4 / 2 / 5 | 0.55 / 0.25 / 0.7 s |
-| `charge` / `chargeFull` | focus / determined | 2 / 3 | 0.20 / 0.30 s |
+| `tapa` | focused | 2 | 0.22 s |
+| `crank` / `crankTurn` / `crankDone` | happy / focused / grin | 4 / 2 / 5 | 0.55 / 0.25 / 0.7 s |
+| `charge` / `chargeFull` | focused / determined | 2 / 3 | 0.20 / 0.30 s |
 | `launch` | shock | 6 | 0.45 s |
-| `land` / `landHard` | focus / shock | 1 / 2 | 0.16 / 0.18 s |
+| `land` / `landHard` | focused / shock | 1 / 2 | 0.16 / 0.18 s |
 | `hurt` | hurt | 9 | 0.90 s |
 | `danger` | nervous | 6 | 0.80 s |
 | `dizzy` / `boss` / `dead` | dizzy / determined / dead | 8 / 5 / 99 | — |
@@ -123,22 +123,26 @@ Tabela atual (18 eventos):
 
 ## 5. Juice aplicado no rosto
 
-- **Pop de emoção:** micro-soco de 6 % na escala do rosto ao trocar de humor (era 26 %, exagerado).
 - **Piscar irregular** (1.6–4.8 s, 22 % de piscada dupla) + **piscada trancada** em humores de olho
-  fechado (feliz, dor, tonto, morto, piscadinha).
-- **Olhos semifechados ao correr** (`speed > 5.6`).
-- **Olhar** segue mira + velocidade; no ar acompanha a queda.
-- **Tremida** em dor/nervoso; **giro** em tonto; **achatada** acompanha o squash do corpo.
-- **Brilho especular** agora fica **atrás** do rosto (era o bug que "cobria" o olho esquerdo).
+  fechado (dor, tonto, morto, piscadinha).
+- **Olhos semifechados ao correndo** (`speed > 5.6` → `blink 0.30`).
+- **Olhar** segue a mira e a velocidade; no ar acompanha a queda.
+- **Tremida da pupila** em nervoso, **espirais** em tonto, **lágrima** em dor, **gota** em nervoso,
+  **faíscas** em feliz/combo.
+- **Achatada** acompanha o squash do corpo (`squashShift` mexe olho e boca juntos).
+- **Brilho especular** atrás do rosto (`renderOrder 18 < 19`), 0.22 u — o bug que "cobria" o olho.
 
 ---
 
 ## 6. Verificação
 
-- `face.test.mjs` (13 checks): canvas 512×320, redesenho por chave (economia), olho fechado tem menos
-  pixel que aberto, sobrancelha inclinada muda o desenho, **prioridade** (dano > alegria),
-  volta ao normal após o tempo mínimo, **pisca sozinho**, **semicerra ao correr**, todos os 18 eventos
-  de reação mapeados, casquete esférico (não plano), brilho desenha antes do rosto e `update` com tapa
-  não estoura.
-- Bugs antigos cobertos: `ReferenceError: radius` no modo tapa (jogo travava) e o clarão sobre os olhos.
-- Suítes: **13/13 verdes**, `npm run build` ✓.
+- `face.test.mjs` (23 checks): canvas 512×320, redesenho por chave (economia), pálpebra fechada pinta
+  menos pixel que olho aberto, sobrancelha e humor mudam o desenho, **pintor sem asset** (não existe
+  mais `setEyeImage`), **prioridade** (dano > alegria), volta ao normal após o tempo mínimo,
+  **11 canais** presentes e finitos, **pisca sozinho** (chega a 0.99), **semicerra ao correr** (0.30),
+  todos os 18 eventos de reação mapeados, casquete esférico (não plano), brilho desenha antes do rosto
+  e `update` com tapa não estoura.
+- Bugs antigos cobertos: `ReferenceError: radius` no modo tapa, o clarão sobre os olhos e
+  `quadraticCurveTo is not a function` no teste headless.
+- Suítes: **14/14 verdes** (`art level coin boss view smoke tapa layers floors mech coinrun spawn face`
+  + `tapa-view`), `npm run build` ✓.

@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { toTexture } from '../art/pixel.js';
 import { makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
-import { FacePainter, loadFaceEye } from '../art/face.js';
+import { FacePainter } from '../art/face.js';
 import { FaceController } from './face.js';
 
 function makeToonMap() {
@@ -49,7 +49,7 @@ export class BallView {
 
     // ROSTO CONTÍNUO: um canvas pintado por parâmetros (não troca de bitmap)
     this.face = new FaceController();
-    this.facePaint = new FacePainter(null);
+    this.facePaint = new FacePainter();
 
     const toonMap = makeToonMap();
     this.bodyMat = new THREE.MeshToonMaterial({
@@ -211,26 +211,13 @@ export class BallView {
     this.face.set(name, 9);
   }
 
-  /** usa uma arte de olho (canvas ou imagem) como base do rosto */
-  applyEyeSet(set) {
-    const base = set && (set.base || set.normal);
-    if (!base) return false;
-    this.facePaint.setEyeImage(base);
-    this.eyeArt = true;
-    return true;
+  /** compatibilidade: o rosto agora é 100% desenhado, sem asset de olho */
+  applyEyeSet() {
+    return false;
   }
 
-  /** carrega o olho base gerado; se falhar, o pintor desenha um olho simples */
   async loadEyes() {
-    try {
-      const img = await loadFaceEye();
-      if (!img) return false;
-      this.facePaint.setEyeImage(img);
-      this.eyeArt = true;
-      return true;
-    } catch {
-      return false;
-    }
+    return false;
   }
 
   update(dt, p) {
