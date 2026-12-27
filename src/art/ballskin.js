@@ -4,20 +4,29 @@
 //
 // Regras do desenho:
 //  • continua sendo UMA bola vermelha simples (nada de olhos/objetos colados);
-//  • o que gira são as costuras (meridianos + equador) e as manchas de borracha;
+//  • sem costuras e sem faixas: o giro lê-se pelas manchas assimétricas;
 //  • contraste baixo: a leitura é "superfície que rola", não "adesivo".
 import * as THREE from 'three/webgpu';
 import { Px } from './pixel.js';
 import { RNG } from '../core/rng.js';
 
-const BASE = '#e11d3c';
-const SEAM = '#8f0a22';   // costura BEM escura: é ela que vende a rolagem a 46 px
-const DARK = '#cf1734';
-const LIGHT = '#f0304e';
-const STRIPE = '#ff6a7d'; // aresta clara da costura (contraste nos dois sentidos)
-const BLOT = '#a50f26';   // manchas grandes de borracha (assimétricas: mostram o giro)
+const BASE = '#e11d3c';     // o vermelho da bola (identidade)
+const DARK = '#cf1734';     // mancha de borracha
+const LIGHT = '#f0304e';    // luz de superfície
+const BLOT = '#a50f26';     // manchas grandes assimétricas (é isto que mostra o giro)
+const GLINT = '#ff8a9a';    // brilho pontual (2-3 px), nunca em linha
 
 /**
+ * PELE DA BOLA — pixel art pura, sem faixas.
+ *
+ * A versão anterior tinha costuras (2 meridianos + equador). O equador virava
+ * uma FAIXA a meio da bola quando o material a esticava — e lia-se como fita
+ * colada, não como bola. Fora.
+ *
+ * Como a rolagem continua legível sem costura nenhuma: as manchas grandes são
+ * ASSIMÉTRICAS e o pontilhado de borracha é irregular. Numa esfera, tudo o que
+ * não seja simétrico "anda" quando o corpo gira.
+ *
  * @param {number} w largura (u, volta inteira)
  * @param {number} h altura (v, polo ao polo)
  */
@@ -25,31 +34,26 @@ export function makeBallSkin(w = 64, h = 32, seed = 1337) {
   const px = new Px(w, h).fill(BASE);
   const rng = new RNG(seed);
 
-  // manchas de borracha (dither de 1-2 px, mesma família de vermelho)
-  px.speckle(rng, 0, 0, w, h, [DARK, DARK, LIGHT], Math.round(w * h * 0.045), 1);
-  px.speckle(rng, 0, 0, w, h, [DARK, LIGHT], Math.round(w * h * 0.012), 2);
+  // 1. grão de borracha (dither irregular de 1 px, mesma família de vermelho)
+  px.speckle(rng, 0, 0, w, h, [DARK, DARK, LIGHT], Math.round(w * h * 0.085), 1);
+  px.speckle(rng, 0, 0, w, h, [DARK, LIGHT], Math.round(w * h * 0.02), 2);
 
-  // MANCHAS GRANDES assimétricas: em escala pequena são elas que "andam"
+  // 2. manchas grandes assimétricas — são elas que vendem a rotação
   for (const [u, v, r] of [
-    [0.13, 0.27, 2.6],
-    [0.34, 0.72, 2.2],
-    [0.58, 0.2, 3.0],
-    [0.82, 0.63, 2.4],
+    [0.11, 0.30, 2.9],
+    [0.31, 0.74, 2.3],
+    [0.55, 0.19, 3.1],
+    [0.79, 0.62, 2.5],
+    [0.94, 0.41, 1.9],
   ]) {
     px.disc(Math.round(u * w), Math.round(v * h), Math.round((r * w) / 32), BLOT);
   }
 
-  // COSTURAS: 2 meridianos (opostos) + equador — o equador é a leitura mais rápida do giro
-  for (const x of [0, Math.round(w * 0.5)]) {
-    const xa = ((x + w - 1) % w), xb = ((x + 1) % w);
-    px.vline(x, 0, h, SEAM);
-    px.vline(xa, 0, h, SEAM);
-    px.vline(xb, 0, h, STRIPE);
+  // 3. pontinhos de brilho (2-3 px, dispersos) — dão "borracha molhada" em pixel art
+  for (const [u, v] of [[0.18, 0.52], [0.44, 0.36], [0.68, 0.80], [0.87, 0.24], [0.06, 0.68]]) {
+    const cx = Math.round(u * w), cy = Math.round(v * h);
+    px.disc(cx, cy, 1, GLINT);
   }
-  const eq = Math.round(h / 2);
-  px.hline(0, eq, w, SEAM);
-  px.hline(0, eq - 1, w, SEAM);
-  px.hline(0, eq + 1, w, STRIPE);
   return px.canvas;
 }
 

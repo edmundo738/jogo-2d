@@ -8,6 +8,13 @@ import { FacePainter } from '../art/face.js';
 import { FaceController } from './face.js';
 import { feel as activeFeel } from './feel-profile.js';
 import { BallDeform } from './deform.js';
+// SHADER de profundidade (TSL → WGSL, corre na GPU). `time` vem do relógio do
+// renderer: não há código por quadro nem atributos a actualizar.
+import {
+  abs as tslAbs, color as tslColor, dot as tslDot, float as tslFloat,
+  mul as tslMul, oneMinus as tslOneMinus, pow as tslPow, sin as tslSin,
+  time as tslTime, normalView as tslNormalView, positionViewDirection as tslViewDir,
+} from 'three/tsl';
 
 import { imagery } from '../art/imagelayers.js';
 
@@ -52,11 +59,39 @@ export class BallView {
     });
     // UMA geometria para todas as cascas: corpo, contorno, rim e luz de chão
     // deformam juntos (senão o contorno "descola" quando a bola amassa).
+    // ---- PROFUNDIDADE (shader): auréola de borda que respira devagar ----
+    // Na borda a normal é perpendicular à vista → (1 - |n·v|) → 1. Elevado a 3
+    // fica um anel fino. Somado a uma senoide lenta dá volume vivo sem nenhuma
+    // faixa: a luz vem da própria curvatura da esfera.
+    try {
+      const borda = tslPow(tslOneMinus(tslAbs(tslDot(tslNormalView, tslViewDir))), tslFloat(3.0));
+      const respira = tslMul(tslFloat(0.16), tslMul(tslSin(tslMul(tslTime, tslFloat(1.5))), tslFloat(0.5)).add(tslFloat(0.5)));
+      const forca = tslMul(borda, tslMul(tslFloat(0.8), tslOneMinus(tslMul(respira, tslFloat(2.0)))).add(respira));
+      const glowMat = new THREE.MeshBasicNodeMaterial({
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        opacity: 0.9,
+      });
+      glowMat.colorNode = tslColor('#ff3348').mul(forca);
+      this.glowMat = glowMat;
+    } catch (err) {
+      console.warn('auréola de profundidade indisponível:', err);
+      this.glowMat = null;
+    }
+
     this.geo = new THREE.SphereGeometry(radius, 40, 26);
     this.deform = new BallDeform(this.geo, radius);
     this.body = new THREE.Mesh(this.geo, this.bodyMat);
     this.body.renderOrder = 1;
     this.group.add(this.body);
+
+    if (this.glowMat) {
+      this.glow = new THREE.Mesh(this.geo, this.glowMat);
+      this.glow.scale.setScalar(1.035);   // um fio por fora: só a borda aparece
+      this.glow.renderOrder = 5;
+      this.group.add(this.glow);
+    }
 
     // LUZ DE CHÃO: clarão aditivo vindo de baixo (cor do bioma) — separa a bola
     // do cenário e dá volume: o boneco passa a receber luz do mundo, não só do sol.
