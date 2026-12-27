@@ -678,8 +678,11 @@ export class Game {
    */
   onRicochet(p, speed, n = 1, side = 1, rough = false) {
     const strength = Math.min(1, speed / 16);
-    // esticada no eixo do movimento (a bola saiu disparada da parede)
-    this.ball.squash(-0.12 - strength * 0.12, -side, 0);
+    // MOLA NA PAREDE: amassa NO PONTO DE CONTATO (eixo X) + onda que viaja
+    this.ball.wallBounce(side, strength);
+    // a parede treme junto com o baque
+    this.stage.addShake(0.08 + strength * 0.3);
+    this.particles.ring(p.x + side * (p.r || 0.42), p.y, 0.9 + strength * 1.6, this.level.biome.accent, 0.22);
     const sc = this.stage.worldToScreen(p.x, p.y + 1.1);
     this.particles.burst('spark', p.x + side * p.r, p.y, 4 + Math.round(strength * 8), {
       color: this.level.biome.accent,

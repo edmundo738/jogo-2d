@@ -241,9 +241,32 @@ V_saída = V_entrada − (1+e)(V_entrada · n)n
 | Parede **lisa** (metal, portão) | `e = 0.86` → devolve 86 % da velocidade |
 | Parede **áspera** (caixote, terra) | `e = 0.62` + come 60 % do giro |
 | Velocidade mínima | `RICOCHET_MIN 4.5` u/s |
-| Regra de controlo | segurando a direção **contra** a parede você gruda (sobe/wall jump); o ricochete só sai nesse caso acima de 9 u/s |
+| Regra de controlo | rodando contra a parede **no chão**, só ricocheteia acima de `WALL_BOUNCE_MIN 6.0` u/s; empurrando parada ela só encosta (o wall jump continua) |
 | Combo | ricochetes encadeados em < 0.9 s contam; `x2` acende floater + anel, `x3` dá hitstop |
 | Prémio | cada ricochete **devolve o salto aéreo** (`jumpsUsed = 0`) |
+
+#### 5.3.2.1 Ricochete de parede NO CHÃO (o "bate e volta" de bola)
+
+Antes a parede simplesmente **zerava** a velocidade: correr contra ela era bater num muro.
+Agora é ação-reação com mola e perda por atrito:
+
+| Peça | Regra | Medido |
+|---|---|---|
+| Restituição **lisa** | `e = 0.84` | `v 7.60 → −6.06` (**80 %** de volta) |
+| Restituição **áspera** | `e = 0.66` | `v 7.60 → −5.02` (**66 %**) |
+| Atrito do ar | `× 0.95` no instante do baque | entra na conta acima |
+| Tchun de mola | `vy = clamp(v·0.42, 2.8, 5.2)` ao bater no chão | `+2.80 .. +3.2` |
+| Spin → tangente | `vy ± 2.6`, giro cortado em 55 % (lisa) / 55 % (áspera) | sobe/desce pela parede |
+| Deformação | `ball.wallBounce(side, força)` → **squash no eixo X** + cova no ponto de contacto | `sx 0.58 / sy 1.31` no contato |
+| Respiro | `wallCd 0.16 s` | não fica vibrando na parede |
+| Leitura | `onRicochet` → shake, anel, faíscas, poeira, som `ricochet` com pitch por combo | — |
+
+A deformação é a parte visível da mola: o `BallView` ganhou um **eixo de squash**
+(`sqAxisX`). Chão/teto achatam em **Y**, parede achata em **X** — a bola amassa
+**contra** a parede e volta a ser esfera em ~0.15 s (mola sub-amortecida `k=190, damp=16`).
+
+Prova: `docs/ricochete.png` (5 quadros do baque, com `sx/sy` medidos) e
+`parede.test.mjs` (19 checks).
 
 ### 5.3.3 Spin → linear e efeito Magnus
 
@@ -366,10 +389,11 @@ ok pitch do rosto responde à queda (0.189 rad)
 | `feel.test.mjs` (35) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, **quique natural + restituição + quique de teto**, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
 | `mech.test.mjs` | manivela, arremesso, quique, inimigos |
 | `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
+| `parede.test.mjs` (19) | ricochete no chão (80 %/66 %), tchun de mola, spin tangente, respiro, encostar devagar NÃO ricocheteia, achatamento no eixo X e volta a esfera |
 | `pancada.test.mjs` (18) | **hitstop na pancada**, empurrão vx 9.0, stun sem controle, ordem das expressões hurt → dizzy → normal, rosto abre durante o dano, dano duplo bloqueado |
 | demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
 
-**18/18 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
+**19/19 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
 
 ---
 

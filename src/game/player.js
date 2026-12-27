@@ -44,9 +44,17 @@ const REST_MIN_MOVE = 18;   // correndo/controlando: só quedas grandes quicam
 const REST_MIN_IDLE = 4;    // parada (caindo reto): quica mais fácil — é uma bola
 const REST_CAP = 0.9;
 // ---- RICOCHETE / GIRO / PINGUE-PONGUE ----
-const RICOCHET_MIN = 4.5;   // abaixo disso a parede só te para
+const RICOCHET_MIN = 4.5;   // (no ar) abaixo disso a parede só te para
 const REST_SMOOTH = 0.86;   // parede lisa (metal, portão): devolve quase toda a energia
 const REST_ROUGH = 0.62;    // parede áspera (caixote, terra): morde e freia
+// ---- RICOCHETE DE PAREDE NO CHÃO (bola batendo na parede e voltando) ----
+// mola: V_saída = e · V_entrada · atrito. `e` < 1 = a parede absorve um pouco,
+// o atrito do ar come o resto: a bola volta ~80 % (lisa) ou ~63 % (áspera).
+const WALL_BOUNCE_MIN = 6.0;      // abaixo disso a bola só encosta (dá para wall jump)
+const WALL_REST_SMOOTH = 0.84;
+const WALL_REST_ROUGH = 0.66;
+const WALL_AIR_FRICTION = 0.95;
+const WALL_HOP = 2.8;             // tchunzinho do chão ao ser lançada de volta
 const SPIN_GRIP = 14;       // aderência chão → giro (rolar sem escorregar)
 const MAGNUS_K = 0.02;      // força de Magnus (spin × velocidade = curva no ar)
 const MAGNUS_MAX = 10;
@@ -121,6 +129,7 @@ export class Player {
     this.spin = 0;           // velocidade angular (rad/s): positivo = rolando para a frente
     this.ricoT = 0;          // janela do combo de ricochete
     this.ricoN = 0;          // quantos ricochetes encadeados
+    this.wallCd = 0;         // respiro entre dois ricochetes na mesma parede
     this.microN = 0;         // mini-quiques seguidos (pingue-pongue)
     this.turnDir = 0;
   }
@@ -491,24 +500,31 @@ export class Player {
           this.vx = -this.vx * 0.82;
           ctx.onWallBounce(this, this.contacts.impact);
           this.throwBounces = Math.min(2, (this.throwBounces || 0) + 1);
-        } else if (!this.onGround && !this.climbing && !this.charging &&
-                   hitSpeed > RICOCHET_MIN && this.ricoT <= 0 &&
-                   // segurando a direção CONTRA a parede você "gruda" (sobe e faz
-                   // wall jump); o ricochete é para quem bate nela de raspão/projétil
-                   (!(dirX !== 0 && Math.sign(dirX) === this.contacts.wall) || hitSpeed > 9)) {
-          // RICOCHETE: V_saída = V_entrada − (1+e)(V_entrada · n) n
-          // (parede vertical: troca o sinal de vx e aplica a restituição)
+        } else if (!this.climbing && !this.charging && this.wallCd <= 0 &&
+                   (this.onGround ? hitSpeed >= WALL_BOUNCE_MIN : hitSpeed > RICOCHET_MIN) &&
+                   this.ricoT <= 0) {
+          // RICOCHETE: V_saída = e · V_entrada · atrito, com o sinal de vx trocado.
+          // Vale NO CHÃO também: correr até a parede e ser lançada de volta é a
+          // mecânica de bola (antes, no chão, a parede simplesmente parava a bola).
           const solid = this.contacts.wallSolid;
           const rough = !solid || solid.tag === 'crate' || solid.tag === 'terrain';
-          const e = rough ? REST_ROUGH : REST_SMOOTH;
+          const e = rough ? WALL_REST_ROUGH : WALL_REST_SMOOTH;
           const rr = this.r || 0.42;
-          this.vx = -preVx * e;
+          this.vx = -preVx * e * WALL_AIR_FRICTION;
           // SPIN → IMPULSO TANGENCIAL: topspin sobe pela parede, backspin desce
-          const kick = clampN(this.spin * rr * (rough ? 0.34 : 0.18), -4.5, 4.5);
+          const kick = clampN(this.spin * rr * (rough ? 0.3 : 0.16), -4.5, 4.5);
           this.vy += kick;
-          this.spin *= rough ? 0.4 : 0.75;   // o atrito come parte da rotação
+          // mola: batendo no chão contra a parede, ela dá um tchun e sai do chão
+          const hop = this.onGround ? Math.max(WALL_HOP, Math.min(5.2, hitSpeed * 0.42)) : 0;
+          if (hop > 0) {
+            this.vy = Math.max(this.vy, hop);
+            this.onGround = false;
+            this.groundSolid = null;
+          }
+          this.spin *= rough ? 0.45 : 0.78;  // o atrito come parte da rotação
           this.ricoN = this.ricoT > 0 ? this.ricoN + 1 : 1;
           this.ricoT = 0.9;
+          this.wallCd = 0.16;
           this.jumpsUsed = 0;                // ricochete devolve o salto aéreo
           this.microN = 0;
           this.react('focus');

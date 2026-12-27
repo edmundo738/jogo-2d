@@ -222,6 +222,7 @@ export class BallView {
 
     // mola da deformação
     this.sq = 0;
+    this.sqAxisX = false;   // true = achatada contra a PAREDE (eixo X)
     this.sqV = 0;
     this.tilt = 0;
     this.spinAngle = 0;
@@ -280,13 +281,31 @@ export class BallView {
    * `dirX/dirY` = de que lado bateu (esfera: direção do contato no espaço do grupo).
    */
   squash(amount, dirX = null, dirY = null) {
+    // chão/teto rearmam o eixo vertical (senão a bola ficava "deitada" no squash)
+    if (dirX !== null && dirY !== null && Math.abs(dirY) >= Math.abs(dirX)) this.sqAxisX = false;
     this.sq = Math.max(-0.45, Math.min(0.55, this.sq + amount));
     this.sqV += amount * 4.5;
     // WAVE DE IMPACTO: só quem diz DE QUE LADO bateu (chão, teto, parede) gera
     // compressão local + onda. Salto/estica passam sem direção → sem onda.
     if (dirX !== null && dirY !== null && Math.abs(amount) > 0.06) {
       this.deform.impact(dirX, dirY, Math.min(1, Math.abs(amount) * 1.9));
+      // bateu de lado? a bola achata no eixo X (contra a parede), não no Y
+      this.sqAxisX = Math.abs(dirX) > Math.abs(dirY) + 0.25;
     }
+    return this;
+  }
+
+  /**
+   * PANCADA NA PAREDE (ricochete): a bola amassa NO PONTO DE CONTATO e volta.
+   * Usa o eixo X para o squash global (achata contra a parede, engorda em Y/Z)
+   * + a onda do `deform` nascendo exatamente onde encostou.
+   */
+  wallBounce(side = 1, strength = 1) {
+    const k = Math.max(0, Math.min(1, strength));
+    this.sqAxisX = true;
+    this.sq = Math.max(-0.42, Math.min(0.5, this.sq + 0.2 + k * 0.22));  // amassa
+    this.sqV += 1.6 + k * 2.2;                                          // e volta como mola
+    this.deform.impact(side, 0, 0.35 + k * 0.5);   // cova do lado da parede
     return this;
   }
 
@@ -340,7 +359,9 @@ export class BallView {
     const breathe = idle ? Math.sin(this.breath) * 0.012 : 0;
     const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6 + bob + breathe));
     const sxz = 1 / Math.sqrt(sy);
-    g.scale.set(sxz, sy, sxz);
+    // eixo do amassamento: chão/teto achata em Y, PAREDE achata em X
+    if (this.sqAxisX && Math.abs(this.sq) > 0.02) g.scale.set(sy, sxz, sxz);
+    else g.scale.set(sxz, sy, sxz);
     g.position.y = p.y + hop;
 
     // ---- modo tapa: o arco aparece e varre dentro do limite de graus ----
@@ -535,6 +556,7 @@ export class BallView {
     this.hurtFlash = 0;
     this.sq = 0;
     this.sqV = 0;
+    this.sqAxisX = false;
     this.eyeShake = 0;
     this.rollAngle = 0;
     this.spinAngle = 0;
