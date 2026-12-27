@@ -107,6 +107,7 @@ export class FaceController {
     this.faceAlpha = 1;      // 1 = rosto todo, 0 = bola lisa
     this.rollT = 0;          // segundos a rolar sem parar
     this.faceReturnT = 0;    // espera antes de reaparecer
+    this.airT = 0;           // tempo FORA do chão (um quique não conta como salto)
   }
 
   /** pede uma emoção (evento do jogo). Prioridade alta vence; baixa espera a vez. */
@@ -280,7 +281,11 @@ export class FaceController {
    */
   updateShow(ctx, dt) {
     const feel = ctx.feel;
-    const air = ctx.grounded === false;
+    const foraDoChao = ctx.grounded === false;
+    this.airT = foraDoChao ? this.airT + dt : 0;
+    // Salto a sério (não um quique rasteiro): só aí o rosto volta. Sem isto a
+    // bola a quicar a correr acendia e apagava a cara em cada saltinho.
+    const air = foraDoChao && this.airT > 0.14;
     // estados que MANDAM no rosto: dano, morte, tontura e festa mostram a cara
     // sempre — é informação de jogo, não enfeite.
     const forced = ['hurt', 'dead', 'dizzy', 'shock', 'nervous', 'happy', 'grin'].includes(this.mood);

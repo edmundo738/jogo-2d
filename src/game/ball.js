@@ -6,6 +6,7 @@ import { makeBallSkin, makeToonRamp, makeUnderLight, makeSoftShadow } from '../a
 import { makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
 import { FacePainter } from '../art/face.js';
 import { FaceController } from './face.js';
+import { feel as activeFeel } from './feel-profile.js';
 import { BallDeform } from './deform.js';
 
 import { imagery } from '../art/imagelayers.js';
@@ -419,7 +420,9 @@ export class BallView {
       speed: p.speed ?? sp,
       speedX: Math.abs(p.vx || 0),
       rollVel: this.rollVel,          // rad/s da pele: manda no esconder do rosto
-      feel: p.feel,                    // o perfil escolhido (1..5)
+      // o perfil escolhido (1..5). O fallback é de propósito: se o quadro
+      // vier sem `feel` (objeto montado à mão), a sensação activa manda.
+      feel: p.feel || activeFeel(),
       grounded: p.onGround || p.grounded || false,
       lookX,
       lookY,

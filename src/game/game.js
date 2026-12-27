@@ -499,6 +499,7 @@ export class Game {
       aimY: p.aimY,
       speed: p.speed,
       onGround: p.onGround,
+      feel: p.feel,            // perfil de sensação activo (rosto/esconder/quique)
       anticip: p.anticip,
       thrown: p.thrown,
       launchT: p.launchT,
