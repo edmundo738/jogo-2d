@@ -86,7 +86,9 @@ export class Player {
     this.thrown = false;
     this.launchDir = { x: 1, y: 0 };
     this.invuln = 0;
-    this.hurtT = 0;
+    this.hurtT = 0;          // estado "enjooado": sem controle + cara de tonto
+    this.stunT = 0;          // janela de EMPURRÃO: o input não manda, a inércia sim
+    this.hitDir = 0;         // de que lado veio a pancada (para o empurrão)
     this.wallDir = 0;
     this.wallTimer = 0;
     this.expr = 'normal';
@@ -199,6 +201,7 @@ export class Player {
 
     this.invuln = Math.max(0, this.invuln - dt);
     this.hurtT = Math.max(0, this.hurtT - dt);
+    this.stunT = Math.max(0, this.stunT - dt);
     this.exprT = Math.max(0, this.exprT - dt);
     this.launchT = Math.max(0, this.launchT - dt);
     this.chargeCd = Math.max(0, this.chargeCd - dt);
@@ -224,7 +227,8 @@ export class Player {
     this.aimX = adx / alen;
     this.aimY = ady / alen;
 
-    const canControl = ctx.canControl();
+    // STUN: logo depois da pancada o input não manda (o empurrão manda).
+    const canControl = ctx.canControl() && this.stunT <= 0;
 
     /* ---------------- modo tapa ---------------- */
     if (canControl && input.wasPressed('tapa') && this.tapaCd <= 0 && !this.climbing && !this.charging) {
@@ -776,10 +780,25 @@ export class Player {
       }
     }
 
-    /* ---------------- expressão ---------------- */
-    if (this.exprT <= 0) {
-      if (this.hurtT > 0) this.expr = 'hurt';
-      else if (this.climbing) this.expr = 'focus';
+    /* ---------------- expressão ----------------
+     * UMA ordem só, do mais forte para o mais fraco (o resto do jogo pede
+     * eventos por `react()`, que usa `exprT`; aqui ficam os estados contínuos):
+     *
+     *   1. morto.............. 'dead'   (X nos olhos)
+     *   2. pancada (0.4 s).... 'hurt'   (>< apertado + lágrima)
+     *   3. enjooado (0.22 s).. 'dizzy'  (espirais: acabou de levar o empurrão)
+     *   4. escalada/carga..... 'focus'
+     *   5. voo rápido/queda... 'shock'
+     *   6. resto.............. 'normal' (e 'focused' a rolar, pelo FaceController)
+     */
+    if (this.dead) {
+      this.expr = 'dead';                                  // terminal
+    } else if (this.hurtT > 0.34) {
+      this.expr = 'hurt';                                  // impacto: ><
+    } else if (this.hurtT > 0) {
+      this.expr = 'dizzy';                                 // enjooado: espirais
+    } else if (this.exprT <= 0) {
+      if (this.climbing) this.expr = 'focus';
       else if (this.charging || this.slam) this.expr = 'focus';
       else if (this.speed > 15) this.expr = 'shock';
       else if (!this.onGround && this.vy < -12) this.expr = 'shock';
@@ -800,11 +819,14 @@ export class Player {
 
   hurt(dirFromHazard = 0) {
     if (this.invuln > 0 || this.dead) return;
-    this.invuln = 1.25;
-    this.hurtT = 0.55;
-    this.setExpression('hurt', 1.2, 9);
-    this.vy = 8.6;
-    this.vx = dirFromHazard * 7.2;
+    this.invuln = 1.3;
+    this.hurtT = 0.62;          // 0.34 s de >< + 0.28 s de espirais
+    this.stunT = 0.20;          // empurrão: sem controle por 0.2 s
+    this.hitDir = dirFromHazard || 0;
+    this.exprT = 0;             // o >< entra na hora (nada de esperar "land" antigo)
+    this.exprPri = 1;
+    this.vy = 8.6;              // sobe (perde o chão)
+    this.vx = (dirFromHazard || 1) * 9.0;   // QUICK para trás, mais forte que o andar (7.6)
     if (this.climbing) this.climbing = false;
     this.charging = false;
     this.charge = 0;

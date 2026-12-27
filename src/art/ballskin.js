@@ -11,9 +11,11 @@ import { Px } from './pixel.js';
 import { RNG } from '../core/rng.js';
 
 const BASE = '#e11d3c';
-const SEAM = '#b8112c';   // costura: 18 % mais escura (é o que mostra a rolagem)
+const SEAM = '#8f0a22';   // costura BEM escura: é ela que vende a rolagem a 46 px
 const DARK = '#cf1734';
 const LIGHT = '#f0304e';
+const STRIPE = '#ff6a7d'; // aresta clara da costura (contraste nos dois sentidos)
+const BLOT = '#a50f26';   // manchas grandes de borracha (assimétricas: mostram o giro)
 
 /**
  * @param {number} w largura (u, volta inteira)
@@ -27,16 +29,27 @@ export function makeBallSkin(w = 64, h = 32, seed = 1337) {
   px.speckle(rng, 0, 0, w, h, [DARK, DARK, LIGHT], Math.round(w * h * 0.045), 1);
   px.speckle(rng, 0, 0, w, h, [DARK, LIGHT], Math.round(w * h * 0.012), 2);
 
-  // costuras: dois meridianos (u = 0 e u = 1/2) e o equador (v = 1/2)
-  for (const x of [0, Math.round(w / 2)]) {
-    px.vline((x + w - 1) % w, 0, h, SEAM);
-    px.vline(x, 0, h, SEAM);
-    px.vline((x + 1) % w, 0, h, SEAM);
+  // MANCHAS GRANDES assimétricas: em escala pequena são elas que "andam"
+  for (const [u, v, r] of [
+    [0.13, 0.27, 2.6],
+    [0.34, 0.72, 2.2],
+    [0.58, 0.2, 3.0],
+    [0.82, 0.63, 2.4],
+  ]) {
+    px.disc(Math.round(u * w), Math.round(v * h), Math.round((r * w) / 32), BLOT);
   }
-  px.hline(0, Math.round(h / 2), w, SEAM);
 
-  // grão: uma faixa clara logo acima do equador vende a costura ao girar
-  px.withClip(0, Math.round(h / 2) - 1, w, 1, (p) => p.fill(LIGHT));
+  // COSTURAS: 2 meridianos (opostos) + equador — o equador é a leitura mais rápida do giro
+  for (const x of [0, Math.round(w * 0.5)]) {
+    const xa = ((x + w - 1) % w), xb = ((x + 1) % w);
+    px.vline(x, 0, h, SEAM);
+    px.vline(xa, 0, h, SEAM);
+    px.vline(xb, 0, h, STRIPE);
+  }
+  const eq = Math.round(h / 2);
+  px.hline(0, eq, w, SEAM);
+  px.hline(0, eq - 1, w, SEAM);
+  px.hline(0, eq + 1, w, STRIPE);
   return px.canvas;
 }
 

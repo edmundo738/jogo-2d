@@ -285,6 +285,51 @@ Provas: `docs/olhos-fechados.png` (o rosto a 46 px reais) e `docs/ball-look.png`
 
 ---
 
+## 5.4 A PANCADA: hitstop → empurrão → enjoo → volta
+
+Levar dano não é "perder 1 de vida": é uma sequência com quatro tempos, cada um
+com um trabalho diferente. Tudo mora em `player.js` (`hurt()` + a ordem de
+prioridade das expressões) e em `game.js` (`onHurt()`).
+
+| t | o que acontece | onde |
+|---|---|---|
+| **0.000 s** | **HITSTOP**: `freezeT = 0.085` → o `update` do jogo roda com `dt × 0.08`. O mundo quase para, o golpe "senta". | `game.hitstop()` |
+| 0.000 s | **empurrão (quick)**: `vx = ±9.0` (> correr = 7.6), `vy = 8.6` → a bola sai do chão e voa para trás. | `player.hurt()` |
+| 0.000 → 0.200 s | **stun**: `stunT = 0.20`. O input é ignorado (`canControl = canControl() && stunT <= 0`): quem manda é a inércia. | `player.update()` |
+| 0.000 → 0.340 s | cara de **`><`** (wince) + lágrima: `expr = 'hurt'` | `player.expr` → `FaceController` |
+| 0.340 → 0.620 s | cara de **enjoo**: `expr = 'dizzy'` (espirais nos olhos), o rosto segura ~0.42 s a mais | idem |
+| 0.200 s+ | controle volta; a expressão só solta quando o `hold` do humor acaba | idem |
+
+### 5.4.1 Ordem de prioridade (uma só, documentada no código)
+
+```
+dead(0)  >  dizzy(0.5)  >  hurt(0.8)  >  shock(1)  >  happy/grin(2)  >
+determined/smug/focused(2)  >  nervous/wink(3)  >  calm(4)
+```
+
+Menor número vence. O `dizzy` ter prioridade **0.5** é o truque que faz o enjoo
+interromper o `><` no meio (antes os dois tinham prioridade 1 e o enjoo nunca
+aparecia: `hurt` segurava 0.5 s e engolia a fase seguinte). `hurt` é 0.8 para
+vencer também o `shock` (que dispara em queda/voo rápido e segurava 0.22 s). `dead` é 0 para que
+morrer vence *qualquer* estado — inclusive o enjoo.
+
+### 5.4.2 "A expressão combina com tudo"
+
+- **O fechado de correr não engole o dano**: `locoClose` (olho fechado por
+  velocidade) é zerado quando o humor é `hurt`, `dizzy`, `shock`, `nervous`,
+  `happy`, `grin` ou `dead`. Antes, a 7.6 u/s o `blink` ficava 1.0 e o `><`
+  simplesmente não aparecia — o teste `face.test.mjs` cobre os 4 humores.
+- **Hitstop não congela a cara**: o rosto é atualizado com o mesmo `dt` escalado,
+  então ele continua respirando devagar durante o freeze (sem "travar no meio").
+- **O empurrão também é dano de leitura**: quem olha de fora vê a bola sair
+  voando **para trás** e voltar tonta — a direção vem de `hurt(dirFromHazard)`
+  (o lado de onde veio o inimigo/perigo).
+
+Prova: `docs/pancada.png` (4 momentos + linha do tempo) e `docs/rolagem.png`
+(a pele girando sozinha, sem depender do rosto).
+
+---
+
 ## 6. O pedido literal: "olhos seguem a direção do movimento com uma pequena inclinação"
 
 ```js
@@ -321,9 +366,10 @@ ok pitch do rosto responde à queda (0.189 rad)
 | `feel.test.mjs` (35) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, **quique natural + restituição + quique de teto**, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
 | `mech.test.mjs` | manivela, arremesso, quique, inimigos |
 | `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
+| `pancada.test.mjs` (18) | **hitstop na pancada**, empurrão vx 9.0, stun sem controle, ordem das expressões hurt → dizzy → normal, rosto abre durante o dano, dano duplo bloqueado |
 | demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
 
-**17/17 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
+**18/18 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
 
 ---
 

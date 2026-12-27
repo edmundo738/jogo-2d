@@ -28,12 +28,13 @@ export const MOODS = {
   dead: { browAngle: 0.16, browLift: 8 },
 };
 
-// humor → [prioridade, tempo mínimo]
+// humor → [prioridade, tempo mínimo]. Menor prioridade VENCE (0 = manda em tudo).
+// Ordem pensada para a seqüência de dano: dead(0) > enjoo(0.5) > pancada(0.8) > choque(1) > ...
 const MOOD_PRI = {
-  hurt: [1, 0.5],
+  dead: [0, 99],
+  dizzy: [0.5, 0.42],
+  hurt: [0.8, 0.3],
   shock: [1, 0.22],
-  dizzy: [1, 0.42],
-  dead: [1, 99],
   happy: [2, 0.28],
   grin: [2, 0.32],
   determined: [2, 0.25],
@@ -225,7 +226,9 @@ export class FaceController {
     // a reação do salto/quique). Alegria não fecha.
     const sp = ctx.speed || 0;
     const spX = Math.abs(ctx.speedX ?? sp);   // velocidade HORIZONTAL (andar/correr)
-    const noSquint = this.mood === 'happy' || this.mood === 'grin' || this.mood === 'dead';
+    // Expressão manda: alegria e TODO estado de dano (><, espirais, choque,
+    // nervoso, X) abrem o olho — senão o "fechado de correr" engolia o ><.
+    const noSquint = ['happy', 'grin', 'dead', 'hurt', 'dizzy', 'shock', 'nervous'].includes(this.mood);
     // Não depende do chão: a bola quica enquanto corre e fechar/abrir a cada
     // quique ficava piscando. Quem manda é a velocidade de deslocamento.
     const alvoClose = noSquint ? 0 : clamp((spX - 1.5) / 2.3, 0, 1);   // fechado de vez já a 3.8 u/s

@@ -945,10 +945,24 @@ export class Game {
       return;
     }
     this.run.hp -= 1;
+    // ---- PANCADA COM PESO ----
+    // 1) HITSTOP: congela ~85 ms (no pico, o jogo inteiro trava e o golpe "senta")
+    // 2) empurrão (Player.hurt já aplicou vx/vy) + 0.3 s sem controle
+    // 3) flash/estilhaços para o dano ter leitura
+    this.hitstop(0.085);
     this.ball.flashHurt();
     audio.sfx('hurt');
-    this.stage.addShake(0.65);
+    this.stage.addShake(0.8);
     this.ui.hurtFlash();
+    const sc = this.stage.worldToScreen(p.x, p.y + 1.2);
+    this.ui.floater('-1', sc.x, sc.y, 'dano');
+    this.particles.ring(p.x, p.y, 3.4, '#ff5470', 0.34);
+    this.particles.burst('spark', p.x, p.y, 10, {
+      color: '#ff9db0',
+      spread: 7,
+      life: 0.4,
+      directionless: true,
+    });
     this.ui.updateHud({
       hp: Math.max(0, this.run.hp),
       maxHp: this.run.maxHp,
