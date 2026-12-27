@@ -2,8 +2,9 @@
 // olhos expressivos em pixel art, deformação com mola e sombra de contato.
 import * as THREE from 'three/webgpu';
 import { toTexture } from '../art/pixel.js';
-import { makeEyeSet, makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
-import { loadEyeArt } from '../art/eyeart.js';
+import { makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
+import { FacePainter, loadFaceEye } from '../art/face.js';
+import { FaceController } from './face.js';
 
 function makeToonMap() {
   const data = new Uint8Array(4 * 4);
@@ -24,6 +25,20 @@ function makeToonMap() {
 
 import { imagery } from '../art/imagelayers.js';
 
+/**
+ * Casquete esférico para o rosto: o olho acompanha a curvatura da bola.
+ * Um plano de 0.66 u num raio de 0.42 estourava a silhueta e "descolava" ao inclinar.
+ */
+function eyePatchGeometry(radius, aspect = 1.6) {
+  const thetaLength = 0.86;                 // abertura vertical (rad)
+  const phiLength = Math.min(2.0, thetaLength * aspect);
+  return new THREE.SphereGeometry(
+    radius * 1.004, 28, 18,
+    Math.PI / 2 - phiLength / 2, phiLength,
+    Math.PI / 2 - thetaLength / 2, thetaLength,
+  );
+}
+
 export class BallView {
   constructor(scene, radius = 0.42) {
     this.radius = radius;
@@ -32,9 +47,9 @@ export class BallView {
     this.group.position.z = 0.5;
     scene.add(this.group);
 
-    this.eyes = makeEyeSet();
-    this.eyeTex = {};
-    for (const k in this.eyes) this.eyeTex[k] = toTexture(this.eyes[k]);
+    // ROSTO CONTÍNUO: um canvas pintado por parâmetros (não troca de bitmap)
+    this.face = new FaceController();
+    this.facePaint = new FacePainter(null);
 
     const toonMap = makeToonMap();
     this.bodyMat = new THREE.MeshToonMaterial({
@@ -111,16 +126,21 @@ export class BallView {
     this.swipe.visible = false;
     this.group.add(this.swipe);
 
-    // olhos (plano em pixel art na frente da esfera)
+    // olhos: CASQUETE ESFÉRICO (não um plano) — acompanha a curvatura da bola,
+    // não estoura a silhueta e não "descola" quando a bola inclina.
+    this.faceTex = new THREE.CanvasTexture(this.facePaint.canvas);
+    this.faceTex.colorSpace = THREE.SRGBColorSpace;
+    this.faceTex.magFilter = THREE.LinearFilter;
+    this.faceTex.minFilter = THREE.LinearFilter;
+    this.faceTex.generateMipmaps = false;
     this.eyeMat = new THREE.MeshBasicMaterial({
-      map: this.eyeTex.normal,
+      map: this.faceTex,
       transparent: true,
-      alphaTest: 0.4,
+      alphaTest: 0.02,
       depthWrite: false,
       toneMapped: false,
     });
-    this.eyeMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.4), this.eyeMat);
-    this.eyeMesh.position.set(0, 0.02, radius * 0.92);
+    this.eyeMesh = new THREE.Mesh(eyePatchGeometry(radius, 1.6), this.eyeMat);
     this.eyeMesh.renderOrder = 20;
     this.group.add(this.eyeMesh);
     this.expression = 'normal';
@@ -138,12 +158,13 @@ export class BallView {
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      opacity: 0.9,
+      opacity: 0.32,
       toneMapped: false,
     });
-    this.glint = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), this.glintMat);
-    this.glint.position.set(-0.14, 0.16, radius * 0.95);
-    this.glint.renderOrder = 21;
+    // brilho pequeno e ATRÁS do rosto (antes era um clarão de 0.5 u por cima dos olhos)
+    this.glint = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), this.glintMat);
+    this.glint.position.set(-0.15, 0.2, radius * 0.55);
+    this.glint.renderOrder = 18;
     this.group.add(this.glint);
 
     // aura de carga
@@ -185,47 +206,28 @@ export class BallView {
   }
 
   setExpression(name) {
-    if (!this.eyeTex[name]) name = 'normal';
-    if (name === this.expression) return;
-    const prev = this.expression;
     this.expression = name;
-    this.eyeMat.map = this.eyeTex[name];
-    this.eyeMat.needsUpdate = true;
-    // game juice: a troca de emoção dá um "soco" no tamanho do olho
-    const big = name === 'shock' || name === 'hurt' || name === 'dead';
-    this.exprPop = Math.max(this.exprPop, big ? 1 : 0.55);
-    if (name === 'hurt' || name === 'nervous') this.eyeShake = 1;
-    if (prev === 'dead' && name !== 'dead') this.exprPop = 1;
+    this.exprPop = Math.max(this.exprPop, name === 'shock' || name === 'hurt' ? 1 : 0.55);
+    this.face.set(name, 9);
   }
 
-  /** troca a pixel art procedural pela camada de olhos desenhada (assets gerados) */
+  /** usa uma arte de olho (canvas ou imagem) como base do rosto */
   applyEyeSet(set) {
-    if (!set || !set.normal) return false;
-    let n = 0;
-    for (const k in set) {
-      this.eyeTex[k] = toTexture(set[k]);
-      if (set[k].width) this.eyeAspect = set[k].width / set[k].height;
-      n++;
-    }
+    const base = set && (set.base || set.normal);
+    if (!base) return false;
+    this.facePaint.setEyeImage(base);
     this.eyeArt = true;
-    if (this.eyeAspect) {
-      // mantém a largura e corrige a altura pela proporção do asset
-      const w = 0.66;
-      this.eyeMesh.geometry.dispose();
-      this.eyeMesh.geometry = new THREE.PlaneGeometry(w, w / this.eyeAspect);
-    }
-    this.eyeMesh.position.z = this.radius * 0.92;
-    this.eyeMat.map = this.eyeTex[this.expression] || this.eyeTex.normal;
-    this.eyeMat.needsUpdate = true;
-    return n > 0;
+    return true;
   }
 
-  /** carrega sozinho a camada gerada; se falhar, fica na pixel art */
+  /** carrega o olho base gerado; se falhar, o pintor desenha um olho simples */
   async loadEyes() {
     try {
-      const set = await loadEyeArt();
-      if (set) this.applyEyeSet(set);
-      return !!set;
+      const img = await loadFaceEye();
+      if (!img) return false;
+      this.facePaint.setEyeImage(img);
+      this.eyeArt = true;
+      return true;
     } catch {
       return false;
     }
@@ -279,47 +281,33 @@ export class BallView {
     this.body.rotation.y = this.spinAngle * 0.25;
     this.body.rotation.z = this.spinAngle * 0.4;
 
-    // ---- olhos seguem o alvo (mira, velocidade e, no ar, a direção da queda) ----
-    const lookX = THREE.MathUtils.clamp((p.aimX ?? 0) * 0.06 + p.vx * 0.012, -0.13, 0.13);
-    const lookY = THREE.MathUtils.clamp((p.aimY ?? 0) * 0.05 + p.vy * 0.006, -0.09, 0.1);
-    this.eyeMesh.position.x += (lookX - this.eyeMesh.position.x) * Math.min(1, dt * 12);
-    this.eyeMesh.position.y += (this.eyeBaseY + lookY - this.eyeMesh.position.y) * Math.min(1, dt * 12);
-    this.eyeMesh.rotation.z = -this.tilt * 0.8;
+    // ---- ROSTO CONTÍNUO: controlador de emoção + pintor em canvas ----
+    this.face.set(p.expression || 'normal', p.exprPri || 2);
+    const faceState = this.face.update(dt, {
+      speed: p.speed ?? Math.hypot(p.vx, p.vy),
+      grounded: p.onGround || p.grounded || false,
+      lookX: (p.aimX ?? 0) * 0.8 + (p.vx || 0) * 0.08,
+      lookY: (p.aimY ?? 0) * 0.7 + (p.vy || 0) * 0.04,
+      squash: this.sq,
+    });
+    if (this.facePaint.draw(faceState)) this.faceTex.needsUpdate = true;
 
-    // ---- piscar (sempre disponível: cai a pálpebra mesmo na arte desenhada) ----
-    let expr = p.expression || 'normal';
-    this.blinkTimer -= dt;
-    if (this.blinkTimer <= 0 && expr !== 'happy' && expr !== 'grin' && expr !== 'hurt' && expr !== 'dead' && expr !== 'dizzy') {
-      this.blinkTimer = 2.2 + Math.random() * 3.4;
-      this.blinkTime = 0.12;
+    // juice: micro "soco" no rosto ao trocar de emoção + tremida quando dói
+    const changed = this.expression !== (p.expression || 'normal');
+    if (changed) {
+      this.expression = p.expression || 'normal';
+      this.exprPop = Math.max(this.exprPop, 0.6);
+      if (this.expression === 'hurt' || this.expression === 'nervous') this.eyeShake = 1;
     }
-    let blinkDip = 0;
-    if (this.blinkTime > 0) {
-      this.blinkTime -= dt;
-      // metade do piscar "afunda" a pálpebra; a arte base também troca de frame
-      blinkDip = Math.max(0, Math.sin((this.blinkTime / 0.12) * Math.PI));
-      if (expr === 'normal' || expr === 'focus') expr = 'blink';
-    }
-    this.setExpression(expr);
-
-    // ---- reação: o olho "pula" um pouco ao trocar de emoção (game juice) ----
     this.exprPop = Math.max(0, this.exprPop - dt * 4.2);
-    const pop = 1 + Math.sin(this.exprPop * Math.PI) * 0.26;
-    let ex = pop;
-    let ey = pop * (1 - blinkDip * 0.82);
-    // aperto de dor/nervoso e giro de tonto entram como micro-animação
-    if (expr === 'hurt') { ex *= 1.06; ey *= 1.12; }
-    if (expr === 'shock') { ex *= 1.1; ey *= 1.1; }
-    if (expr === 'smug') { ey *= 0.94; }
-    if (expr === 'dizzy') this.eyeMesh.rotation.z += Math.sin(performance.now() * 0.006) * 0.16;
-    this.eyeMesh.scale.set(ex, ey, 1);
-
-    // tremida (dor / vida baixa)
+    const pop = 1 + Math.sin(this.exprPop * Math.PI) * 0.06;
+    this.eyeMesh.scale.set(pop, pop, 1);
+    this.eyeMesh.rotation.z = -this.tilt * 0.55;
     if (this.eyeShake > 0) {
       this.eyeShake = Math.max(0, this.eyeShake - dt * 2.4);
-      const s = this.eyeShake * 0.035;
-      this.eyeMesh.position.x += Math.sin(performance.now() * 0.05) * s;
-      this.eyeMesh.position.y += Math.cos(performance.now() * 0.062) * s;
+      const sh = this.eyeShake * 0.02;
+      this.facePaintOffset = sh;
+      this.eyeMesh.rotation.z += Math.sin(performance.now() * 0.05) * sh;
     }
 
     // ---- brilho especular pulsante ----

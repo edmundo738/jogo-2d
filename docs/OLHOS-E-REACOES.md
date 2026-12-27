@@ -4,7 +4,13 @@ A bola deixou de ter um rosto pintado no código e passou a ter uma **camada pr�
 com arte gerada + sobrancelhas animáveis desenhadas por código, e um **diretor de reações** que
 decide qual cara o personagem faz em cada evento do jogo.
 
-![expressões na bola](olhos-preview.png)
+![humores na bola](rosto-preview.png)
+
+> **Reescrito depois do estudo do `Solve-Me-`** (`docs/ESTUDO-SOLVE-ME.md`): a primeira versão
+> trocava **13 PNGs** de expressão. Funcionava, mas cada arte tinha olho de tamanho/posição
+> diferente e a sobrancelha vinha "assada" na imagem — resultado: rosto inconsistente e sem
+> animação. Agora é **um rosto só**, pintado num canvas com parâmetros contínuos. As duas linhas
+> acima são o mesmo rosto em 12 humores (110 px e 56 px = tamanho real no jogo).
 
 ---
 
@@ -36,36 +42,50 @@ Três regras que vieram das folhas e foram seguidas à risca:
 ## 2. Arquitetura das camadas
 
 ```
-corpo        art-src/bola-vermelha.png        (esfera vermelha, PNG transparente)
-olhos        5 PNGs gerados + recorte         src/assets/olho-{base,feliz,dor,tonto,choque}.png
-expressões   src/art/eyeart.js                compõe 13 caras (arte + sobrancelha/pálpebra/gota/X)
-rosto 3D     src/game/ball.js                 troca textura, pisca, "pula", treme, gira
-diretor      src/game/player.js  REACTIONS    evento → cara, com prioridade e duração
-juice        src/game/game.js                 hitstop, shake, squash, floater, combo
+corpo        art-src/bola-vermelha.png       esfera vermelha (PNG transparente)
+olho base    src/assets/olho-base.png        arte gerada: esclera + íris + cílios
+pintor       src/art/face.js                 desenha o rosto no canvas 512x320
+controlador  src/game/face.js                emoção → parâmetros (prioridade/histerese/piscar)
+malha 3D     src/game/ball.js                casquete esférico + textura do canvas
+diretor      src/game/player.js REACTIONS    evento do jogo → emoção
 ```
 
-O jogo **nunca quebra** se a arte faltar: `makeEyeSet()` (pixel art procedural, em `sprites.js`)
-cobre as mesmas 13 expressões e é usado quando o carregamento falha ou quando `Image` não existe
-(é o caso dos testes headless). O teste `eyes.test.mjs` garante paridade entre os dois conjuntos.
+**Canais contínuos do rosto** (nada de trocar imagem):
+
+| Canal | O que faz | Velocidade |
+|---|---|---|
+| `lid` | abertura da pálpebra (1 → 0) | rápida (26) |
+| `arc` | curvatura do olho fechado (^ feliz ↔ v dor) | rápida (20) |
+| `browAngle` | −1 preocupado … +1 raiva | mola `easeOutBack` 0.11 s |
+| `browLift` | sobrancelha sobe/desce | idem |
+| `lookX/lookY` | olhar (mira + velocidade) | muito rápida (30) |
+| `eyeScale` | arregalar (choque) | média (18) |
+| `sweat / tear / sparkle / vein / spiral / xEyes / wink` | marcas | fade 9–16 |
+| `squash` | acompanha a deformação do corpo | instantânea |
+
+A pálpebra funciona por `destination-out`: fecha o olho **apagando** a arte acima da curva e
+redesenhando a linha do cílio. Assim o olho que fecha é exatamente o mesmo que estava aberto —
+é isso que dá consistência.
+
+Sem PNG (teste headless, asset quebrado) o pintor desenha um olho simples; se o contexto 2D for
+incompleto, ele **se desliga sozinho** com aviso — o rosto nunca derruba o jogo.
 
 ---
 
-## 3. Catálogo das 13 expressões e quando cada uma aparece
+## 3. Humores e quando cada um aparece
 
-| Expressão | Cara | Disparada por |
+| Humor | Cara | Disparado por |
 |---|---|---|
-| `normal` | olhos abertos, sobrancelha tranquila | repouso |
-| `blink` | pálpebra fechada (também cai por cima de outras caras) | timer de 2.2–5.6 s |
-| `focus` | olho apertado, sobrancelha em V | mirar/carregar arremesso, tapa, queda pesada |
+| `calm` | olhos abertos, sobrancelha neutra | repouso |
+| `focused` | olho apertado, sobrancelha em V | mirar/carregar, tapa, queda pesada, correr |
 | `determined` | sobrancelha colada + faísca | **carga cheia** (≥98 %) |
-| `happy` | arcos ^ ^ | moeda, manivela, pulo duplo |
-| `grin` | arcos + brilhos | **combo de moedas** (3 em 1.2 s), manivela concluída |
-| `smug` | pálpebra baixa | acertou inimigo / matou |
-| `hurt` | olho apertado + lágrima | dano |
-| `shock` | olho enorme, pupila mínima | arremesso (lançamento), pouso forte |
-| `dizzy` | espirais girando | atordoamento / queda em poço (reserva) |
+| `happy` / `grin` | olhos fechados em ^ (grin com brilhos) | moeda, manivela / **combo** de moedas |
+| `smug` | pálpebra baixa | acertou ou matou inimigo |
+| `hurt` | olho apertado em v + lágrima | dano |
+| `shock` | olho arregalado (escala 1.14) | arremesso, pouso forte |
+| `dizzy` | espirais girando | atordoamento |
 | `nervous` | sobrancelha preocupada + gota de suor | vida ≤ 34 % |
-| `wink` | olho direito fechado | reserva / vitória |
+| `wink` | um olho fechado | vitória/reserva |
 | `dead` | X nos olhos | morte |
 
 ---
@@ -101,26 +121,24 @@ Tabela atual (18 eventos):
 
 ---
 
-## 5. Juice aplicado na camada de olhos (`ball.js`)
+## 5. Juice aplicado no rosto
 
-- **Pop de expressão:** ao trocar de cara, o olho dá um "soco" de escala (26 %) que cai em ~0.24 s.
-  Reações fortes (choque, dor, morte) batem mais forte que as fracas.
-- **Piscar universal:** a pálpebra desce por cima de **qualquer** expressão (escala Y com curva
-  seno), e a arte base também troca de frame — pisca até com raiva.
-- **Olhar:** o sprite inteiro desliza seguindo mira + velocidade (±0.13 u), então a bola "olha"
-  para onde vai e para onde mira.
-- **Tremida** em `hurt`/`nervous`, **giro** em `dizzy`, **achatada** em `smug`.
-- **Rosto nunca fica escondido:** durante a invulnerabilidade a bola pisca inteira, e a camada de
-  olhos acompanha.
+- **Pop de emoção:** micro-soco de 6 % na escala do rosto ao trocar de humor (era 26 %, exagerado).
+- **Piscar irregular** (1.6–4.8 s, 22 % de piscada dupla) + **piscada trancada** em humores de olho
+  fechado (feliz, dor, tonto, morto, piscadinha).
+- **Olhos semifechados ao correr** (`speed > 5.6`).
+- **Olhar** segue mira + velocidade; no ar acompanha a queda.
+- **Tremida** em dor/nervoso; **giro** em tonto; **achatada** acompanha o squash do corpo.
+- **Brilho especular** agora fica **atrás** do rosto (era o bug que "cobria" o olho esquerdo).
 
 ---
 
 ## 6. Verificação
 
-- `eyes.test.mjs`: 13 expressões na arte e no fallback, mesmo canvas 320×200, todas as reações
-  apontando para expressão válida, prioridade (dano > pouso), anti-repetição e `BallView` aceitando
-  o conjunto (incluindo nome inválido caindo em `normal`).
-- Bug antigo encontrado no caminho: o modo tapa estourava `ReferenceError: radius is not defined`
-  em `ball.js` (variável fora de escopo) — o arremesso de arco travava o jogo. Corrigido para
-  `this.radius` e coberto por `tapa-view.test.mjs`.
-- Suítes: **13/13 verdes**, `npm run build` ✓, PNGs dos olhos empacotados no `dist`.
+- `face.test.mjs` (13 checks): canvas 512×320, redesenho por chave (economia), olho fechado tem menos
+  pixel que aberto, sobrancelha inclinada muda o desenho, **prioridade** (dano > alegria),
+  volta ao normal após o tempo mínimo, **pisca sozinho**, **semicerra ao correr**, todos os 18 eventos
+  de reação mapeados, casquete esférico (não plano), brilho desenha antes do rosto e `update` com tapa
+  não estoura.
+- Bugs antigos cobertos: `ReferenceError: radius` no modo tapa (jogo travava) e o clarão sobre os olhos.
+- Suítes: **13/13 verdes**, `npm run build` ✓.
