@@ -30,7 +30,7 @@ g.drawImage(nrm, 30 + 64 * esc + 24, my, 64 * esc, 32 * esc);
 g.fillStyle = '#8f83a0'; g.fillText('mapa de normais (relevo)', 30 + 64 * esc + 24, my - 6);
 
 // --- esferas ---
-const R = 92, cy = 430;
+const R = 78, cy = 430;
 const L = (() => { const v = [-0.45, 0.62, 0.65], n = Math.hypot(...v); return v.map((q) => q / n); })();
 const Hv = (() => { const v = [-0.45, 0.62, 1.6], n = Math.hypot(...v); return v.map((q) => q / n); })();
 
@@ -69,6 +69,15 @@ function bola(cx, ang, modo) {
         const rim = Math.pow(1 - nz, 3) * 0.9;
         r += 255 * rim * 0.85; gg += 51 * rim; b += 72 * rim;
       }
+      if (modo >= 5) {
+        // verniz: especular estreito sobre os mesmos relevos (pow 64)
+        const [mr2, mg2] = px(nd, u * 64, v * 32);
+        const k2 = 0.55;
+        const ax = nx0 + ((mr2 / 255) * 2 - 1) * k2, ay2 = ny0 + ((mg2 / 255) * 2 - 1) * k2;
+        const az = Math.sqrt(Math.max(0.05, 1 - Math.min(0.98, ax * ax + ay2 * ay2)));
+        const fino = Math.pow(Math.max(0, ax * Hv[0] + ay2 * Hv[1] + az * Hv[2]), 64);
+        r += 255 * fino * 1.15; gg += 246 * fino * 1.15; b += 247 * fino * 1.15;
+      }
       img.data[o] = Math.min(255, r); img.data[o + 1] = Math.min(255, gg); img.data[o + 2] = Math.min(255, b); img.data[o + 3] = 255;
     }
   }
@@ -82,12 +91,13 @@ const modos = [
   [2, '2 · + sombra toon'],
   [3, '3 · + relevo (normal map)'],
   [4, '4 · + auréola do shader'],
+  [5, '5 · + verniz (brilho estreito)'],
 ];
 modos.forEach(([m, nome], i) => {
-  const cx = 130 + i * 270;
+  const cx = 118 + i * 214;
   bola(cx, 0.6, m);
-  g.fillStyle = m === 4 ? '#7bffd4' : '#8f83a0'; g.font = 'bold 11px monospace';
-  g.fillText(nome, cx - 92, cy + R + 20);
+  g.fillStyle = m >= 4 ? '#7bffd4' : '#8f83a0'; g.font = 'bold 10px monospace';
+  g.fillText(nome, cx - 78, cy + R + 20);
 });
 g.fillStyle = '#6f6584'; g.font = '10px sans-serif';
 g.fillText('o brilho percorre os relevos quando a bola roda: 5 amostras da pele dentro do shader, sem geometria nova', 30, H - 26);
