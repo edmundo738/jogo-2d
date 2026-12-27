@@ -155,6 +155,52 @@ com fase por **distância** (`rollBob += |vx|·dt·2.4`), `bob 0.045` na escala 
 
 ---
 
+## 5.2 Pele pixel art, rolagem real e volume ("mais pixel art, combinar com o cenário")
+
+![look da bola](ball-look.png)
+
+| O que mudou | Como | Números |
+|---|---|---|
+| **Rolagem real** | `ball.js` gira a malha por `ω = v/r`: `rollAngle -= vx·dt/radius` | 7.6 u/s ÷ 0.42 u ≈ **18 rad/s** (~2.9 voltas/s); parada, `0` |
+| **Pele pixel art** | `src/art/ballskin.js`: textura equirretangular **64×32** com costuras e manchas, `NearestFilter` | 1 texel ≈ 4-5 px na tela → pixel graúdo de verdade |
+| **Cel shading com matiz** | rampa de **6 degraus** com sombra fria (roxo) e luz quente — `makeToonRamp()` | antes: 4 degraus cinza → esfera de plástico |
+| **Rim do bioma** | `setBiome(biome)` tinge `rimMat` e o `emissive` do corpo | a bola recebe a cor do mundo (jade/rosa/etc.) |
+| **Luz de chão** | casca aditiva com gradiente vertical (`makeUnderLight`) | separa a bola do cenário |
+| **Oclusão de contato** | segunda sombra (núcleo) que só acende colada no chão | `0.62·(1-h/1.6)²` |
+| **Respiração** | parada, a escala pulsa 1.2 % | medido: **2.4 %** de variação pico a pico |
+| **Poeira de rolagem** | a cada **0.62 u** andados com `|vx| > 4.2` | ~24 puffs em 2 s correndo; 0 parada |
+
+Porque a rolagem precisa da pele: a esfera tem **normais simétricas**, então girar
+a malha não muda a luz — sem textura não existe rolagem visível, só um giro
+invisível. A pele é a única coisa que gira; os **olhos continuam de pé** (camada
+separada), sempre legíveis.
+
+### 5.2.1 O bug do olho X eterno
+
+`dead` tinha `hold 99 s` e prioridade 1, e o `set()` recusava qualquer pedido
+enquanto `hold > 0` → a bola renascia **de olho X para sempre** (morrer de novo
+nem mudava nada). Correções em três camadas:
+
+```js
+// face.js — MORTO é terminal, mas não é prisão: qualquer outro humor limpa o X
+if (this.mood === 'dead' && mood !== 'dead') { /* aceita na hora */ }
+
+// face.js — revive(): reset() + pisca em 0.35 s (acorda)
+// ball.js — revive(): zera squash/rolagem e REPINTA o rosto no mesmo frame
+// player.js — reset() zera exprPri (antes herdava 99 e recusava reações)
+// game.js — loadFloor() chama ball.revive() em vez de setExpression('normal')
+```
+
+### 5.2.2 Piscar que dá para ver
+
+| Antes | Agora |
+|---|---|
+| ciclo de `blinkP` a 8.2/s (~0.12 s) | **6.4/s (~0.16 s)** → 4 frames de olho fechado |
+| pausa de 1.6–4.8 s | **1.1–3.7 s** (+ 22 % de piscada dupla) |
+| — | **piscada de impacto**: aterragem > 10 / quique > 9 fecham o olho (`ball.blink()`) |
+
+---
+
 ## 6. O pedido literal: "olhos seguem a direção do movimento com uma pequena inclinação"
 
 ```js
@@ -186,12 +232,13 @@ ok pitch do rosto responde à queda (0.189 rad)
 
 | Suíte | O que cobre |
 |---|---|
+| `bola.test.mjs` (22) | pele pixel art, **rolagem ω=v/r**, parada não gira, **morrer→renascer sem X**, piscada (fecha 4 frames e abre), pisca sozinha, bioma, respiração, poeira |
 | `feel.test.mjs` (35) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, **quique natural + restituição + quique de teto**, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
 | `mech.test.mjs` | manivela, arremesso, quique, inimigos |
 | `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
 | demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
 
-**15/15 suítes verdes** e `npm run build` ✓.
+**16/16 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
 
 ---
 

@@ -109,7 +109,7 @@ Pontos de consistência que custaram caro e agora são regra:
 | `dizzy` | espirais girando (sentidos opostos) | atordoamento |
 | `nervous` | pupila trémula (`sin(time*40)`) + gota de suor | vida ≤ 34 % |
 | `wink` | olho direito fechado com cílios, esquerdo aberto | vitória/reserva |
-| `dead` | X nos olhos | morte |
+| `dead` | X nos olhos | morte — **terminal mas não prisão**: `revive()`/qualquer outro humor limpa o X (bug corrigido) |
 
 ---
 
@@ -171,5 +171,10 @@ Tabela atual (18 eventos):
   e `update` com tapa não estoura.
 - Bugs antigos cobertos: `ReferenceError: radius` no modo tapa, o clarão sobre os olhos e
   `quadraticCurveTo is not a function` no teste headless.
-- Suítes: **14/14 verdes** (`art level coin boss view smoke tapa layers floors mech coinrun spawn face`
-  + `tapa-view`), `npm run build` ✓.
+- **Bug do olho X eterno** (`bola.test.mjs`): `dead` tinha `hold 99 s` + prioridade 1 e o `set()`
+  recusava tudo enquanto `hold > 0`, então a bola renascia com X para sempre. Agora: `set()` aceita
+  qualquer humor quando o atual é `dead`, `FaceController.revive()` reinicia (e pisca em 0.35 s),
+  `BallView.revive()` repinta o rosto no mesmo frame, `Player.reset()` zera `exprPri` e
+  `game.loadFloor()` chama `ball.revive()`.
+- Suítes: **16/16 verdes** (`art level coin boss view smoke tapa layers floors mech coinrun spawn face
+  feel bola` + `tapa-view`), `npm run build` ✓.

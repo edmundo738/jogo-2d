@@ -89,7 +89,7 @@ export class FaceController {
     this.browTarget = { ...this.brow };
     this.browT = 1;
     this.marks = { sweat: 0, tear: 0, sparkle: 0, vein: 0 };
-    this.blinkWait = 1.6 + Math.random() * 2;
+    this.blinkWait = 1.1 + Math.random() * 2.1;
     this.blinkP = -1;
     this.doubleBlink = false;
     this.locoClose = 0;
@@ -102,6 +102,17 @@ export class FaceController {
   set(moodName, priority = 2) {
     const mood = ALIAS[moodName] || moodName;
     if (!MOODS[mood]) return false;
+    // MORTO é terminal, mas NÃO é uma prisão: `dead` tem hold 99 s e prioridade
+    // 1, então qualquer pedido seguinte era recusado e a bola renascia de olho X
+    // (bug). Renascer/reiniciar SEMPRE vence o X.
+    if (this.mood === 'dead' && mood !== 'dead') {
+      const [p2, hold2] = MOOD_PRI[mood] || [2, 0.2];
+      this.mood = mood;
+      this.pri = Math.min(p2, priority || p2);
+      this.hold = hold2;
+      this.applyTargets('dead');
+      return true;
+    }
     const [moodPri, minHold] = MOOD_PRI[mood] || [2, 0.2];
     const pri = Math.min(moodPri, priority || moodPri);
     if (!(pri < this.pri || this.hold <= 0)) return false;
@@ -117,6 +128,20 @@ export class FaceController {
     this.hold = this.relief > 0 ? Math.max(minHold, 0.2) : minHold;
     this.applyTargets(prev);
     return true;
+  }
+
+  /** renascer: limpa humor/segurança do X e volta a respirar */
+  revive() {
+    this.reset();
+    this.blinkWait = 0.35;      // pisca logo depois de voltar (acorda)
+    return this;
+  }
+
+  /** pisca AGORA (impacto, quique, susto) — some no meio da piscada normal */
+  forceBlink() {
+    if (this.blinksLocked()) return;
+    this.blinkP = 0;
+    this.doubleBlink = false;
   }
 
   applyTargets() {
@@ -166,14 +191,14 @@ export class FaceController {
     let blink = 0;
     const locked = this.blinksLocked();
     if (this.blinkP >= 0 && !locked) {
-      this.blinkP += dt * 8.2;
+      this.blinkP += dt * 6.4;   // fecha/abre em ~0.16 s (dá para VER o olho fechado)
       if (this.blinkP >= 1) {
         if (this.doubleBlink) {
           this.doubleBlink = false;
           this.blinkP = 0;
         } else {
           this.blinkP = -1;
-          this.blinkWait = 1.6 + Math.random() * 3.2;
+          this.blinkWait = 1.1 + Math.random() * 2.6;
         }
       } else {
         blink = Math.sin(this.blinkP * Math.PI);

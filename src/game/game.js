@@ -189,6 +189,16 @@ export class Game {
     this.particles = new Particles(this.stage.scene);
     this.levelView = new LevelView(this.stage);
     this.ball = new BallView(this.stage.scene, 0.42);
+    // poeira da rolagem: a bola levanta pó a cada pedaço que morde o chão
+    this.ball.onRollDust = (x, y, speed) => {
+      this.particles.burst('dust', x, y, speed > 6.5 ? 2 : 1, {
+        color: this.level?.biome?.metal?.light || '#ffffff',
+        spread: 0.7 + speed * 0.12,
+        life: 0.24,
+        grav: 2.2,
+        directionless: true,
+      });
+    };
     this.buildAimDots();
     this.player = new Player(this);
     this.ui = new UI(document.getElementById('ui'), {
@@ -240,12 +250,14 @@ export class Game {
     if (!this.stage.biome || this.stage.biome.id !== biome.id) {
       this.stage.buildBiome(biome);
     }
+    this.ball?.setBiome(biome);
     this.particles.clear();
     this.player.reset(this.level.spawn.x, this.level.spawn.y + 0.4);
     this.player.dead = false;
     this.player.maxHp = this.run.maxHp;
     this.ball.setVisible(true);
-    this.ball.setExpression('normal');
+    this.ball.revive();          // RENASCER limpa o X dos olhos (bug)
+    this.ball.setBiome(biome);
     this.run.shield = this.run.relics.some((r) => r.id === 'shield') ? Math.max(1, this.run.shield) : 0;
     this.level.exit.ready = this.level.boss ? false : this.level.crankTotal === 0;
     this.ui.updateHud({
@@ -599,6 +611,7 @@ export class Game {
     p.react(strength > 0.5 ? 'landHard' : 'land');
     // absorver (segurando salto) achata mais; super quique já estica
     this.ball.squash(flags.canBounce ? -0.18 : 0.16 + strength * 0.22 + (flags.absorbed ? 0.12 : 0));
+    if (Math.abs(impact) > 10) this.ball.blink();   // aterragem forte: olho fecha
     if (Math.abs(impact) > 8) {
       audio.sfx('land');
       this.particles.burst('dust', p.x, p.y - p.r, 4 + Math.round(strength * 10), {
@@ -624,6 +637,7 @@ export class Game {
   onBounce(p, impact, n = 1) {
     const strength = Math.min(1, impact / 24);
     this.ball.squash(0.1 + strength * 0.26);
+    if (impact > 9) this.ball.blink();   // fecha o olho no toque
     this.particles.burst('dust', p.x, p.y - p.r, 3 + Math.round(strength * 8), {
       color: this.level.biome.metal.light,
       spread: 1.6 + strength * 2.4,

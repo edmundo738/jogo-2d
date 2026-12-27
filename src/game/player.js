@@ -82,6 +82,7 @@ export class Player {
     this.wallTimer = 0;
     this.expr = 'normal';
     this.exprT = 0;
+    this.exprPri = 0;        // sem prioridade herdada do 'dead' (99)
     this.dead = false;
     this.respawn = { x, y };
     this.respawnT = 0;

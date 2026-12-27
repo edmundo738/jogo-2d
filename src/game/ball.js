@@ -2,26 +2,10 @@
 // olhos expressivos em pixel art, deformação com mola e sombra de contato.
 import * as THREE from 'three/webgpu';
 import { toTexture } from '../art/pixel.js';
+import { makeBallSkin, makeToonRamp, makeUnderLight, makeSoftShadow } from '../art/ballskin.js';
 import { makeShadowTexture, makeGlowTexture, makeRingTexture } from '../art/sprites.js';
 import { FacePainter } from '../art/face.js';
 import { FaceController } from './face.js';
-
-function makeToonMap() {
-  const data = new Uint8Array(4 * 4);
-  const steps = [110, 168, 214, 255];
-  for (let i = 0; i < 4; i++) {
-    data[i * 4 + 0] = steps[i];
-    data[i * 4 + 1] = steps[i];
-    data[i * 4 + 2] = steps[i];
-    data[i * 4 + 3] = 255;
-  }
-  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
-}
 
 import { imagery } from '../art/imagelayers.js';
 
@@ -51,15 +35,37 @@ export class BallView {
     this.face = new FaceController();
     this.facePaint = new FacePainter();
 
-    const toonMap = makeToonMap();
+    // ---- PELE PIXEL ART (gira com a rolagem) + rampa de luz com matiz ----
+    // A esfera tem normais simétricas: girar a malha NÃO muda a luz, só a pele.
+    // É isso que dá a rolagem de verdade sem "girar o sol" junto.
+    this.skinTex = toTexture(makeBallSkin(64, 32), { mipmaps: false });
+    this.skinTex.wrapS = THREE.RepeatWrapping;
+    this.skinTex.wrapT = THREE.ClampToEdgeWrapping;
     this.bodyMat = new THREE.MeshToonMaterial({
-      color: new THREE.Color('#e11d3c'),
-      gradientMap: toonMap,
-      emissive: new THREE.Color('#3a0010'),
-      emissiveIntensity: 0.5,
+      color: new THREE.Color('#ffffff'),
+      map: this.skinTex,
+      gradientMap: makeToonRamp(),
+      emissive: new THREE.Color('#2a0008'),
+      emissiveIntensity: 0.4,
     });
-    this.body = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 22), this.bodyMat);
+    this.body = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 26), this.bodyMat);
+    this.body.renderOrder = 1;
     this.group.add(this.body);
+
+    // LUZ DE CHÃO: clarão aditivo vindo de baixo (cor do bioma) — separa a bola
+    // do cenário e dá volume: o boneco passa a receber luz do mundo, não só do sol.
+    this.underMat = new THREE.MeshBasicMaterial({
+      map: toTexture(makeUnderLight(), { wrapX: false, wrapY: false }),
+      color: new THREE.Color('#ffd9c2'),
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.under = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.012, 28, 18), this.underMat);
+    this.under.renderOrder = 2;
+    this.group.add(this.under);
 
     // casca "pele oleosa": clearcoat + mapa de rugosidade gerado (brilho molhado)
     try {
@@ -193,11 +199,28 @@ export class BallView {
     this.shadow.renderOrder = 3;
     scene.add(this.shadow);
 
+    // núcleo de oclusão: escurece onde a bola TOCA o chão (sensação de peso)
+    this.shadowCoreMat = new THREE.MeshBasicMaterial({
+      map: toTexture(makeSoftShadow(), { wrapX: false, wrapY: false }),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.5,
+      toneMapped: false,
+    });
+    this.shadowCore = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.46), this.shadowCoreMat);
+    this.shadowCore.renderOrder = 4;
+    scene.add(this.shadowCore);
+
     // mola da deformação
     this.sq = 0;
     this.sqV = 0;
     this.tilt = 0;
     this.spinAngle = 0;
+    this.rollAngle = 0;     // rolagem real (distância / raio)
+    this.rollDist = 0;      // poeira a cada pedaço andado
+    this.breath = 0;        // respiração parada
+    this.onRollDust = null; // callback opcional (o game.js solta a poeira)
+    this.biome = null;
     this.hurtFlash = 0;
 
     // ROSTO: para onde ele olha e quanto inclina
@@ -287,7 +310,11 @@ export class BallView {
     this.rollBob += Math.abs(p.vx || 0) * dt * 2.4;
     const bob = rolling ? Math.sin(this.rollBob) * 0.045 : 0;
     const hop = rolling ? Math.abs(Math.sin(this.rollBob)) * 0.05 : 0;
-    const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6 + bob));
+    // respiração: parada, a bola pulsa 1.2 % (nunca parece um adesivo congelado)
+    const idle = (p.onGround ?? true) && Math.abs(p.vx || 0) < 0.7;
+    this.breath += dt * (idle ? 2.1 : 7);
+    const breathe = idle ? Math.sin(this.breath) * 0.012 : 0;
+    const sy = Math.max(0.5, Math.min(1.6, 1 - this.sq - wind * 0.6 + bob + breathe));
     const sxz = 1 / Math.sqrt(sy);
     g.scale.set(sxz, sy, sxz);
     g.position.y = p.y + hop;
@@ -313,9 +340,12 @@ export class BallView {
     const targetTilt = THREE.MathUtils.clamp(-p.vx * 0.016, -0.3, 0.3);
     this.tilt += (targetTilt - this.tilt) * Math.min(1, dt * 9);
     g.rotation.z = this.tilt;
-    this.spinAngle += p.vx * dt * 1.6;
-    this.body.rotation.y = this.spinAngle * 0.25;
-    this.body.rotation.z = this.spinAngle * 0.4;
+    // ROLAGEM REAL: ω = v / r. A pele gira pela distância andada, não pelo tempo;
+    // parada, ela para de girar. É a diferença entre "rolar" e "girar sem motivo".
+    this.rollAngle -= ((p.vx || 0) * dt) / this.radius;
+    this.spinAngle = this.rollAngle;
+    this.body.rotation.z = this.rollAngle;
+    this.body.rotation.y = 0;
 
     // ---- ROSTO CONTÍNUO: controlador de emoção + pintor em canvas ----
     // OS OLHOS SEGUEM A DIREÇÃO DO MOVIMENTO: normaliza a velocidade, mistura
@@ -377,9 +407,9 @@ export class BallView {
     if (this.hurtFlash > 0) {
       this.hurtFlash = Math.max(0, this.hurtFlash - dt * 3);
       this.bodyMat.color.setHex(0xffffff);
-      this.bodyMat.color.lerp(new THREE.Color('#e11d3c'), 1 - this.hurtFlash);
-    } else {
-      this.bodyMat.color.set('#e11d3c');
+      this.bodyMat.color.lerp(new THREE.Color('#ff6b7f'), 1 - this.hurtFlash);
+    } else if (this.bodyMat.color.getHex() !== 0xffffff) {
+      this.bodyMat.color.setHex(0xffffff);
     }
 
     // ---- rastro (ghosting) quando a bola voa ou corre muito ----
@@ -406,6 +436,13 @@ export class BallView {
       gh.mesh.scale.multiplyScalar(1 - dt * 0.6);
     }
 
+    // ---- poeira da rolagem (a bola "morde" o chão a cada pedaço andado) ----
+    this.rollDist += Math.abs(p.vx || 0) * dt;
+    if ((p.onGround ?? true) && Math.abs(p.vx || 0) > 4.2 && this.rollDist > 0.62) {
+      this.rollDist = 0;
+      this.onRollDust?.(p.x - Math.sign(p.vx) * this.radius * 0.5, p.y - this.radius * 0.85, Math.abs(p.vx));
+    }
+
     // ---- sombra de contato ----
     const groundY = p.groundY ?? p.y - 1;
     const h = Math.max(0, p.y - groundY);
@@ -413,21 +450,66 @@ export class BallView {
     this.shadow.position.set(p.x, groundY + 0.03, 0.4);
     this.shadow.scale.setScalar(0.55 + t * 0.7);
     this.shadowMat.opacity = 0.75 * t;
+    // oclusão: fica forte só com a bola colada no chão
+    const near = THREE.MathUtils.clamp(1 - h / 1.6, 0, 1);
+    this.shadowCore.position.set(p.x, groundY + 0.05, 0.42);
+    this.shadowCore.scale.set(0.85 + h * 0.1, 0.9 + t * 0.3, 1);
+    this.shadowCoreMat.opacity = 0.62 * near * near;
   }
 
   flashHurt() {
     this.hurtFlash = 1;
   }
 
+  /** pinta rim/underlight com a cor do bioma: a bola passa a pertencer ao cenário */
+  setBiome(biome) {
+    this.biome = biome || null;
+    const accent = new THREE.Color(biome?.accent || '#ff9db4');
+    const ground = new THREE.Color(biome?.terrain?.top || '#b06a4a');
+    this.rimMat.color.copy(accent).lerp(new THREE.Color('#ffffff'), 0.42);
+    this.underMat.color.copy(ground).lerp(new THREE.Color('#ffffff'), 0.5);
+    // a sombra da bola pega um resto da cor do mundo (não fica preto chapado)
+    this.bodyMat.emissive.copy(accent).multiplyScalar(0.16);
+    return this;
+  }
+
+  /** RENASCER: mata o X dos olhos e volta a respirar (bug do olho X eterno) */
+  revive() {
+    this.face.revive();
+    this.expression = 'normal';
+    this.exprPop = 0;
+    this.hurtFlash = 0;
+    this.sq = 0;
+    this.sqV = 0;
+    this.eyeShake = 0;
+    this.rollAngle = 0;
+    this.spinAngle = 0;
+    this.breath = 0;
+    this.rollDist = 0;
+    this.setVisible(true);
+    // repinta o rosto JÁ: sem esperar o próximo frame (o X ficava 1 frame na tela)
+    this.facePaint.draw(this.face.update(0.001, {}));
+    this.faceTex.needsUpdate = true;
+    return this;
+  }
+
+  /** pisca agora (aterragem/quique forte): o olho fecha no impacto */
+  blink() {
+    this.face.forceBlink();
+    return this;
+  }
+
   setVisible(v) {
     this.group.visible = v;
     this.shadow.visible = v;
+    this.shadowCore.visible = v;
     if (!v) for (const gh of this.ghosts) { gh.life = 0; gh.mesh.visible = false; }
   }
 
   dispose() {
     this.scene.remove(this.group);
     this.scene.remove(this.shadow);
+    this.scene.remove(this.shadowCore);
     for (const gh of this.ghosts) this.scene.remove(gh.mesh);
     this.ghostGeo?.dispose?.();
   }
