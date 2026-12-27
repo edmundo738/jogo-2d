@@ -1,6 +1,7 @@
 // Jogador: bola vermelha com física de plataforma, parkour, escalada em vinhas,
 // salto duplo, queda pesada e lançamento carregado (mira com o mouse).
 import { collide, overlapsRect } from './physics.js';
+import { BallBody } from './ballbody.js';
 import { PLAYER_RADIUS } from './levelgen.js';
 
 // Tabela de reações: evento → expressão, duração e prioridade.
@@ -35,26 +36,11 @@ const MAX_FALL = 33;
 const COYOTE = 0.12;
 const BUFFER = 0.14;
 const SLAM_SPEED = 27;
-// FÍSICA DE BOLA: a bola é uma BOLA — ela não "pousa e para", ela quica.
-// A restituição (< 1) garante que cada quique é mais baixo que o anterior,
-// até assentar. Abaixo de REST_MIN o impacto não merece quique (senão a bola
-// treme para sempre em cima de plataformas).
-const RESTITUTION = 0.52;
-const REST_MIN_MOVE = 18;   // correndo/controlando: só quedas grandes quicam
-const REST_MIN_IDLE = 4;    // parada (caindo reto): quica mais fácil — é uma bola
-const REST_CAP = 0.9;
-// ---- RICOCHETE / GIRO / PINGUE-PONGUE ----
-const RICOCHET_MIN = 4.5;   // (no ar) abaixo disso a parede só te para
-const REST_SMOOTH = 0.86;   // parede lisa (metal, portão): devolve quase toda a energia
-const REST_ROUGH = 0.62;    // parede áspera (caixote, terra): morde e freia
-// ---- RICOCHETE DE PAREDE NO CHÃO (bola batendo na parede e voltando) ----
-// mola: V_saída = e · V_entrada · atrito. `e` < 1 = a parede absorve um pouco,
-// o atrito do ar come o resto: a bola volta ~80 % (lisa) ou ~63 % (áspera).
-const WALL_BOUNCE_MIN = 6.0;      // abaixo disso a bola só encosta (dá para wall jump)
-const WALL_REST_SMOOTH = 0.84;
-const WALL_REST_ROUGH = 0.66;
-const WALL_AIR_FRICTION = 0.95;
-const WALL_HOP = 2.8;             // tchunzinho do chão ao ser lançada de volta
+// FÍSICA DE BOLA: quem resolve colisão, restituição por material, atrito e
+// spin é o `BallBody` (src/game/ballbody.js). Aqui só ficam as regras de JOGO
+// (combo de ricochete, prêmio de salto, mini-quiques) e os limiares de leitura.
+const RICOCHET_MIN = 4.5;   // abaixo disso a parede só te para (encosta/wall jump)
+const WALL_HOP = 2.8;       // tchunzinho do chão ao ser lançada de volta pela parede
 const SPIN_GRIP = 14;       // aderência chão → giro (rolar sem escorregar)
 const MAGNUS_K = 0.02;      // força de Magnus (spin × velocidade = curva no ar)
 const MAGNUS_MAX = 10;
@@ -65,6 +51,7 @@ export class Player {
   constructor(ctx) {
     this.ctx = ctx;
     this.r = PLAYER_RADIUS;
+    this.body = new BallBody(PLAYER_RADIUS);   // a MATÉRIA da bola (colisão, mola, atrito, giro)
     this.reset(0, 2);
     this.contacts = {};
     this.maxJumps = 1;
@@ -434,7 +421,8 @@ export class Player {
       if (Math.abs(this.vx) < 0.1) this.vx = 0;
     }
 
-    /* ---------------- gravidade ---------------- */
+    /* ---------------- gravidade (quem integra é o corpo) ---------------- */
+    let grav = 0;
     if (!this.climbing) {
       let g = GRAV;
       if (this.vy > 0 && jumpHeld) g *= 0.8;
@@ -447,13 +435,9 @@ export class Player {
         g *= 0.45;
         this.vy = Math.max(this.vy, -4.2);
       }
-      this.vy = Math.max(this.vy - g * dt, -MAX_FALL * (this.fallScale || 1));
       // EFEITO MAGNUS: a bola girando curva o voo (topspin mergulha, backspin
       // flutua). Só no ar e com giro de verdade — no chão quem manda é o atrito.
-      if (!this.onGround && Math.abs(this.spin) > 0.6) {
-        const mag = clampN(MAGNUS_K * this.spin * this.vx, -MAGNUS_MAX, MAGNUS_MAX);
-        this.vy -= mag * dt;
-      }
+      grav = g;   // o corpo de bola aplica (integra) a gravidade e o Magnus
     }
 
     /* ---------------- carregar plataformas móveis ---------------- */
@@ -462,77 +446,52 @@ export class Player {
       this.y += this.groundSolid.mover.dy || 0;
     }
 
-    /* ---------------- colisão ---------------- */
+    /* ---------------- FÍSICA: UM corpo de bola resolve TUDO ----------------
+     * Chão, teto, parede e QUINA passam pela mesma lei (`BallBody`):
+     *   normal verdadeira (ponto mais próximo do retângulo) →
+     *   impulso normal com a restituição do MATERIAL +
+     *   impulso tangencial (Coulomb) acoplado ao spin.
+     * Consequência: cair na diagonal quica na diagonal, quina responde como
+     * quina, e cada material tem a sua mola — em vez de um "se" por caso.
+     */
     const wasGround = this.onGround;
     const prevVy = this.vy;
     const preVx = this.vx;
+    const body = this.body;
+    body.r = this.r;
+    // plataforma móvel carrega a bola antes do passo
+    if (this.groundSolid && this.groundSolid.mover) {
+      this.x += this.groundSolid.mover.dx || 0;
+      this.y += this.groundSolid.mover.dy || 0;
+    }
     if (!this.climbing) {
-      const preVy = this.vy;
-      collide(this, level.activeSolids, dt, this.contacts);
-      // CORNER CORRECTION: subir raspando a quina de uma plataforma empurra a
-      // bola para o lado livre e devolve o salto (evita "bati com a testa e caí")
-      const ceil = this.contacts.ceilingSolid;
-      if (this.contacts.ceiling && ceil && preVy > 0 && !this.thrown) {
-        const penLeft = this.x + this.r - ceil.x;
-        const penRight = ceil.x + ceil.w - (this.x - this.r);
-        const pen = Math.min(penLeft, penRight);
-        if (pen > 0 && pen < this.r * 0.95) {
-          const side = penLeft < penRight ? -1 : 1;
-          this.x += side * (pen + 0.08);
-          this.vy = preVy * 0.9;
-          this.contacts.ceiling = false;
-          this.cornerKick = 1;
-          if (ctx.onCornerCorrect) ctx.onCornerCorrect(this, side);
-        }
+      body.x = this.x;
+      body.y = this.y;
+      body.vx = this.vx;
+      body.vy = this.vy;
+      body.spin = this.spin;
+      body.beginFrame();
+      body.step(dt, {
+        solids: level.activeSolids,
+        gravity: grav,
+        magnus: !this.onGround && Math.abs(this.spin) > 0.6,
+        magnusK: MAGNUS_K,
+        noSleep: this.thrown,
+      });
+      // guarda-costas: nenhum número inválido pode envenenar o estado do jogo
+      if (!Number.isFinite(body.vx) || !Number.isFinite(body.vy) || !Number.isFinite(body.spin)) {
+        body.vx = Number.isFinite(body.vx) ? body.vx : 0;
+        body.vy = Number.isFinite(body.vy) ? body.vy : 0;
+        body.spin = Number.isFinite(body.spin) ? body.spin : 0;
       }
-      this.onGround = this.contacts.ground;
-      this.groundSolid = this.contacts.groundSolid;
-      // TETO: um baque de cabeça com velocidade volta para baixo (como bola)
-      if (this.contacts.ceiling && !this.thrown && preVy > 6.5) {
-        this.vy = -Math.min(preVy * 0.34, 9);
-        if (ctx.onCeilingBounce) ctx.onCeilingBounce(this, preVy);
-      }
-      if (this.contacts.wall !== 0) {
-        this.wallDir = this.contacts.wall;
-        this.wallTimer = 0.18;
-        const hitSpeed = Math.abs(preVx);
-        if (this.thrown) {
-          this.vx = -this.vx * 0.82;
-          ctx.onWallBounce(this, this.contacts.impact);
-          this.throwBounces = Math.min(2, (this.throwBounces || 0) + 1);
-        } else if (!this.climbing && !this.charging && this.wallCd <= 0 &&
-                   (this.onGround ? hitSpeed >= WALL_BOUNCE_MIN : hitSpeed > RICOCHET_MIN) &&
-                   this.ricoT <= 0) {
-          // RICOCHETE: V_saída = e · V_entrada · atrito, com o sinal de vx trocado.
-          // Vale NO CHÃO também: correr até a parede e ser lançada de volta é a
-          // mecânica de bola (antes, no chão, a parede simplesmente parava a bola).
-          const solid = this.contacts.wallSolid;
-          const rough = !solid || solid.tag === 'crate' || solid.tag === 'terrain';
-          const e = rough ? WALL_REST_ROUGH : WALL_REST_SMOOTH;
-          const rr = this.r || 0.42;
-          this.vx = -preVx * e * WALL_AIR_FRICTION;
-          // SPIN → IMPULSO TANGENCIAL: topspin sobe pela parede, backspin desce
-          const kick = clampN(this.spin * rr * (rough ? 0.3 : 0.16), -4.5, 4.5);
-          this.vy += kick;
-          // mola: batendo no chão contra a parede, ela dá um tchun e sai do chão
-          const hop = this.onGround ? Math.max(WALL_HOP, Math.min(5.2, hitSpeed * 0.42)) : 0;
-          if (hop > 0) {
-            this.vy = Math.max(this.vy, hop);
-            this.onGround = false;
-            this.groundSolid = null;
-          }
-          this.spin *= rough ? 0.45 : 0.78;  // o atrito come parte da rotação
-          this.ricoN = this.ricoT > 0 ? this.ricoN + 1 : 1;
-          this.ricoT = 0.9;
-          this.wallCd = 0.16;
-          this.jumpsUsed = 0;                // ricochete devolve o salto aéreo
-          this.microN = 0;
-          this.react('focus');
-          if (ctx.onRicochet) ctx.onRicochet(this, hitSpeed, this.ricoN, this.contacts.wall, rough);
-        }
-      } else {
-        this.wallDir = 0;
-      }
+      this.x = body.x;
+      this.y = body.y;
+      this.vx = body.vx;
+      this.vy = body.vy;
+      this.spin = body.spin;
+      this.contacts = body.contacts;
+      this.onGround = body.contacts.ground;
+      this.groundSolid = body.contacts.groundSolid;
     } else {
       this.onGround = false;
       this.groundSolid = null;
@@ -540,38 +499,106 @@ export class Player {
       this.x += this.vx * dt;
     }
 
-    /* ---------------- quiques da bola arremessada ---------------- */
+    // o contato mais forte de cada tipo (o corpo já refletiu; aqui é o jogo reagindo)
+    let groundHit = null;
+    let wallHit = null;
+    let ceilHit = null;
+    for (const h of body.hits) {
+      if (h.from === 'ground') {
+        if (!groundHit || h.impact > groundHit.impact) groundHit = h;
+      } else if (h.from === 'wall') {
+        if (!wallHit || h.impact > wallHit.impact) wallHit = h;
+      } else if (h.from === 'ceiling') {
+        if (!ceilHit || h.impact > ceilHit.impact) ceilHit = h;
+      }
+    }
+
+    // CORNER CORRECTION: subir raspando a quina empurra a bola para o lado livre
+    const ceil = this.contacts.ceilingSolid;
+    if (this.contacts.ceiling && ceil && prevVy > 0 && !this.thrown) {
+      const penLeft = this.x + this.r - ceil.x;
+      const penRight = ceil.x + ceil.w - (this.x - this.r);
+      const pen = Math.min(penLeft, penRight);
+      if (pen > 0 && pen < this.r * 0.95) {
+        const side = penLeft < penRight ? -1 : 1;
+        this.x += side * (pen + 0.08);
+        this.vy = prevVy * 0.9;
+        this.contacts.ceiling = false;
+        this.cornerKick = 1;
+        if (ctx.onCornerCorrect) ctx.onCornerCorrect(this, side);
+      }
+    }
+
+    /* ---------------- TETO ---------------- */
+    if (ceilHit && !this.thrown && ceilHit.impact > 2.2 && ctx.onCeilingBounce) {
+      ctx.onCeilingBounce(this, ceilHit.impact);
+    }
+
+    /* ---------------- PAREDE ---------------- */
+    if (this.contacts.wall !== 0) {
+      this.wallDir = this.contacts.wall;
+      this.wallTimer = 0.18;
+      const hitSpeed = wallHit ? wallHit.impact : 0;
+      const rough = wallHit ? wallHit.rough : false;
+      if (this.thrown && wallHit) {
+        ctx.onWallBounce(this, hitSpeed);
+        this.throwBounces = Math.min(2, (this.throwBounces || 0) + 1);
+      } else if (wallHit && hitSpeed > RICOCHET_MIN && this.wallCd <= 0 && !this.climbing && !this.charging) {
+        // o corpo já devolveu a velocidade com a mola do material; aqui entra o
+        // "tchun" de mola, o combo e o prêmio (recupera o salto aéreo)
+        if (this.onGround && hitSpeed > 9) {
+          // só pancada FORTE no chão dá o tchun de mola: raspar a parede a 7 u/s
+          // não pode virar trampolim (atrapalhava escalada e plataformas)
+          const hop = Math.max(WALL_HOP, Math.min(5.2, hitSpeed * 0.42));
+          this.vy = Math.max(this.vy, hop);
+          this.onGround = false;
+          this.groundSolid = null;
+        }
+        this.vy += clampN(this.spin * (this.r || 0.42) * (rough ? 0.3 : 0.16), -4.5, 4.5);
+        this.ricoN = this.ricoT > 0 ? this.ricoN + 1 : 1;
+        this.ricoT = 0.9;
+        this.wallCd = 0.16;
+        this.jumpsUsed = 0;
+        this.microN = 0;
+        this.react('focus');
+        if (ctx.onRicochet) ctx.onRicochet(this, hitSpeed, this.ricoN, this.contacts.wall, rough);
+      }
+    } else {
+      this.wallDir = 0;
+    }
+
+    /* ---------------- QUIQUES DA BOLA ARREMESSADA ---------------- */
     if (this.thrown) {
       const bounces = this.throwBounces || 0;
-      if (this.contacts.ceiling && bounces < 2) {
-        this.vy = -Math.abs(this.vy) * 0.45;
+      if (ceilHit && bounces < 2) {
         this.throwBounces = bounces + 1;
-        ctx.onBallBounce(this, 'ceiling', Math.abs(prevVy));
+        ctx.onBallBounce(this, 'ceiling', ceilHit.impact);
       } else if (this.onGround && !wasGround) {
-        // caiu quicando: volta no ar (mantém o voo), senão encerra com hop
-        if (prevVy < -6 && bounces < 2) {
-          this.vy = Math.abs(prevVy) * 0.5;
+        if (groundHit && groundHit.impact > 6 && bounces < 2) {
+          this.y += 0.02;
           this.onGround = false;
+          this.throwsBounced = true;
           this.throwBounces = bounces + 1;
-          ctx.onBallBounce(this, 'ground', Math.abs(prevVy));
+          ctx.onBallBounce(this, 'ground', groundHit.impact);
         } else {
           this.endThrow(true);
         }
       }
     }
 
+    /* ---------------- CHÃO: aterragem, mola e mini-quiques ---------------- */
     if (this.onGround) {
-      const impact = Math.abs(prevVy);
-      // RESTITUTION CONTROL: apertar salto no instante da aterragem dá um
-      // super quique; segurar sem apertar absorve (squash maior, sem quique).
-      const canBounce =
-        !wasGround && !this.thrown && impact > 7 && this.jumpBuffer > 0 && this.vy <= 0.001;
-      const absorbed = !wasGround && (jumpHeld || downHeld) && !canBounce && impact > 5;
+      const impact = groundHit ? groundHit.impact : Math.abs(prevVy);
+      const landed = !wasGround;
+      // RESISTITUTION CONTROL (Mario): apertar salto na aterragem dá super quique;
+      // segurar sem apertar absorve o impacto (amassa e fica).
+      const canBounce = landed && !this.thrown && impact > 7 && this.jumpBuffer > 0;
+      const absorbed = landed && !canBounce && !this.thrown && (jumpHeld || downHeld) && impact > 5;
       this.coyote = COYOTE + (this.coyoteBonus || 0);
       this.jumpsUsed = 0;
-      if (!wasGround) ctx.onLand(this, prevVy, { canBounce, absorbed, impact });
+      if (landed) ctx.onLand(this, -impact, { canBounce, absorbed, impact });
       if (canBounce) {
-        this.vy = Math.min(impact * 0.62, JUMP * 0.98);
+        this.vy = Math.min(impact * 0.72, JUMP);
         this.onGround = false;
         this.jumpBuffer = 0;
         this.jumpsUsed = 1;
@@ -581,30 +608,36 @@ export class Player {
         this.react('launch');
         ctx.sfx('jump');
         if (ctx.onSuperBounce) ctx.onSuperBounce(this, impact);
-      } else if (
-        !wasGround && !absorbed && !this.thrown &&
-        impact > (Math.abs(this.vx) < 2 ? REST_MIN_IDLE : REST_MIN_MOVE)
-      ) {
-        // QUIQUE NATURAL: caiu de uma altura → volta a subir com 52 % da energia.
-        // Encadeia sozinho enquanto o impacto passar de REST_MIN (bola de verdade).
-        this.vy = Math.min(impact * RESTITUTION, JUMP * REST_CAP);
-        this.y += 0.02;                 // desencosta do chão neste frame
+      } else if (absorbed) {
+        this.vy = 0;
+        // assenta NA superfície: o corpo pode ter subido um resto de sub-passo
+        if (groundHit) this.y = groundHit.py + groundHit.ny * this.r;
+        this.onGround = true;
+        this.contacts.ground = true;
+        this.contacts.groundSolid = groundHit ? groundHit.solid : this.groundSolid;
+        this.groundSolid = this.contacts.groundSolid;
+        if (ctx.onAbsorb) ctx.onAbsorb(this, impact);
+      } else if (groundHit && groundHit.impact > 1.0 && this.vy > 0.7 && !this.thrown) {
+        // (impact > 1: o "vy positivo" tem de vir do CHÃO, não do empurrão
+        // tangencial de um ricochete de parede — senão o quique do chão era
+        // contado duas vezes e comia a velocidade do ricochete)
+        // QUIQUE NATURAL: a velocidade de retorno veio da mola do material.
+        // Aqui só conta o combo, transfere giro e protege o salto do corte.
+        this.y += 0.02;
         this.onGround = false;
         this.contacts.ground = false;
-        this.jumpsUsed = 0;             // quicar NÃO gasta salto
+        this.jumpsUsed = 0;
         this.bounceN = Math.min(6, (this.bounceN || 0) + 1);
-        // SPIN → VELOCIDADE LINEAR: topspin "agarra" e sai para a frente
-        this.vx += (this.spin * (this.r || 0.42) - this.vx) * 0.15;
-        this.spin *= 0.9;
-        this.noJumpCut = 0.5;   // deixa o quique subir inteiro (senão morre no 1º frame)
+        this.microN = 0;
+        this.vx += (this.spin * (this.r || 0.42) - this.vx) * 0.12;
+        this.noJumpCut = 0.5;
         if (ctx.onBounce) ctx.onBounce(this, impact, this.bounceN);
       } else if (
-        !wasGround && !this.thrown && this.microN < 4 &&
+        groundHit && !this.thrown && this.microN < 4 &&
         Math.abs(preVx) > MICRO_MIN_VX && impact > 1.2 && impact < 4.6
       ) {
-        // MINI-QUIQUES DE ALTA RESTITUIÇÃO (efeito pingue-pongue na mesa):
-        // chegou rápido e rasante → uma sequência rápida e decrescente de
-        // saltinhos, em vez de assentar de uma vez.
+        // MINI-QUIQUES (pingue-pongue na mesa): chegou rápido e rasante →
+        // uma sequência rápida e decrescente de saltinhos
         this.vy = Math.min(impact * 0.6 + 1.1, 5.2);
         this.y += 0.02;
         this.onGround = false;

@@ -230,18 +230,26 @@ disp -= média(disp)                                  // VOLUME PRESERVADO
 Todas as cascas (corpo, contorno de tinta, rim, luz de chão) usam a **mesma
 geometria**, então o contorno amassa junto — nada descola.
 
-### 5.3.2 Ricochete com ângulo exato (`player.js`)
+### 5.3.2 Ricochete com ângulo exato (`src/game/ballbody.js`)
 
 ```
 V_saída = V_entrada − (1+e)(V_entrada · n)n
 ```
 
+Toda a colisão da bola vive num sítio só: **`BallBody`** (`src/game/ballbody.js`).
+O `player.js` já não tem física própria — pede um passo, lê `body.hits` e só
+traduz em som/juice. Uma lei, aplicada ao chão, à parede, ao teto e à quina.
+
 | Peça | Valor |
 |---|---|
-| Parede **lisa** (metal, portão) | `e = 0.86` → devolve 86 % da velocidade |
-| Parede **áspera** (caixote, terra) | `e = 0.62` + come 60 % do giro |
-| Velocidade mínima | `RICOCHET_MIN 4.5` u/s |
-| Regra de controlo | rodando contra a parede **no chão**, só ricocheteia acima de `WALL_BOUNCE_MIN 6.0` u/s; empurrando parada ela só encosta (o wall jump continua) |
+| Metal / portão | `e = 0.80`, `μ = 0.16` → devolve **80 %** |
+| Terra | `e = 0.55`, `μ = 0.34`, áspera → **55 %** |
+| Caixote | `e = 0.56`, `μ = 0.44`, áspero → **56 %** |
+| Outros | `e = 0.66`, `μ = 0.30` |
+| Velocidade mínima (parede/teto) | `MIN_BOUNCE_SIDE 4.5` u/s |
+| Velocidade mínima (quina) | `MIN_BOUNCE_CORNER 2.0` u/s |
+| Velocidade mínima (chão) | parada `4.0` · correndo `6.0` |
+| Correndo, no chão | `e = e_material · MOVING_E (0.25)` — quica de leve, não rouba o controlo |
 | Combo | ricochetes encadeados em < 0.9 s contam; `x2` acende floater + anel, `x3` dá hitstop |
 | Prémio | cada ricochete **devolve o salto aéreo** (`jumpsUsed = 0`) |
 
@@ -252,11 +260,11 @@ Agora é ação-reação com mola e perda por atrito:
 
 | Peça | Regra | Medido |
 |---|---|---|
-| Restituição **lisa** | `e = 0.84` | `v 7.60 → −6.06` (**80 %** de volta) |
-| Restituição **áspera** | `e = 0.66` | `v 7.60 → −5.02` (**66 %**) |
+| Restituição **lisa** | `e = 0.80` (metal) | `v 7.60 → −6.08` (**80 %** de volta) |
+| Restituição **áspera** | `e = 0.56` (caixote) | `v 7.60 → −4.26` (**56 %**) |
 | Atrito do ar | `× 0.95` no instante do baque | entra na conta acima |
 | Tchun de mola | `vy = clamp(v·0.42, 2.8, 5.2)` ao bater no chão | `+2.80 .. +3.2` |
-| Spin → tangente | `vy ± 2.6`, giro cortado em 55 % (lisa) / 55 % (áspera) | sobe/desce pela parede |
+| Spin → tangente | `vy ± 2.6`, giro cortado em 55 % | sobe/desce pela parede |
 | Deformação | `ball.wallBounce(side, força)` → **squash no eixo X** + cova no ponto de contacto | `sx 0.58 / sy 1.31` no contato |
 | Respiro | `wallCd 0.16 s` | não fica vibrando na parede |
 | Leitura | `onRicochet` → shake, anel, faíscas, poeira, som `ricochet` com pitch por combo | — |
@@ -265,7 +273,40 @@ A deformação é a parte visível da mola: o `BallView` ganhou um **eixo de squ
 (`sqAxisX`). Chão/teto achatam em **Y**, parede achata em **X** — a bola amassa
 **contra** a parede e volta a ser esfera em ~0.15 s (mola sub-amortecida `k=190, damp=16`).
 
-Prova: `docs/ricochete.png` (5 quadros do baque, com `sx/sy` medidos) e
+#### 5.3.2.2 O motor único, passo a passo (a "física de verdade")
+
+O pedido — *"quando ele salta na diagonal ao cair não ricocheteia"* — não se
+resolve com um `if` novo: resolve-se garantindo que **todas** as superfícies
+passam pelo mesmo caminho. Por quadro:
+
+1. **forças** — gravidade, arrasto do ar, Magnus (`giro × velocidade`);
+2. **sub-passos** — nunca anda mais de `34 % do raio` por passo (`MAX_SUBSTEP`),
+   até 8 sub-passos: não atravessa parede fina nem a 46 u/s;
+3. **contacto** — normal = direção do **ponto mais próximo** do retângulo
+   (reta na face, **diagonal na quina** — o caso que antes "morria");
+4. **impulso** — `jn = −(1+e)·(v·n)`, com `e` do material (tabela acima);
+5. **atrito** — `jt = −slip/3`, limitado por `μ·jn`; `slip = v·t − giro·r`
+   → o atrito converte **escorregar em rolar** (`Δgiro = −2·jt/r`);
+6. **repouso** — abaixo de `0.24` u/s a bola dorme no contacto (não treme).
+
+Duas regras que existem para o jogo não se estragar, e que estão no mesmo sítio:
+
+| Regra | Porquê |
+|---|---|
+| parede só com `impacto > 0.4` recebe atrito | senão o giro empurrava a bola para cima a cada quadro e ela **escalava** a parede |
+| quina é um **ponto**, tem limiar próprio (`2.0`) | uma pancada de raspão na esquina ricocheteia em vez de emudecer |
+
+O caso da queixa, medido: a bola salta em diagonal (`vx 6.4`, a cair),
+pousa com **impacto 15.2** e **volta a subir** (`vy +2.09`) mantendo a maior
+parte do embalo de lado (`vx 4.27`) — o atrito do pouso põe-na logo a **rolar**
+(`giro 10.2` = `v/r`). Falta de simetria não há: parede (80 %), quina, teto,
+chão rasteiro e materiais usam a mesma equação.
+
+Provas: `docs/motor-bola.png` (trajetórias reais do motor: diagonal→parede,
+quina com normal diagonal, e os três materiais medidos em 1.73 / 0.82 / 0.85 u),
+`docs/ricochete.png` (5 quadros do baque), `motor.test.mjs` (17 checks:
+diagonal, quina, parede de 0.4 u a 46 u/s, materiais, rolar sem escorregar,
+topspin a arrancar, repouso sem jitter, salto diagonal do jogo) e
 `parede.test.mjs` (19 checks).
 
 ### 5.3.3 Spin → linear e efeito Magnus
@@ -389,11 +430,12 @@ ok pitch do rosto responde à queda (0.189 rad)
 | `feel.test.mjs` (35) | coyote, buffer, altura variável, apex hang, corner correction, super quique/absorver, **quique natural + restituição + quique de teto**, derrapagem, antecipação, olhar, inclinação, squash/stretch, ghosting, pitch jitter, speed lines |
 | `mech.test.mjs` | manivela, arremesso, quique, inimigos |
 | `smoke.test.mjs` | o jogo inteiro de pé (10 s de simulação) |
-| `parede.test.mjs` (19) | ricochete no chão (80 %/66 %), tchun de mola, spin tangente, respiro, encostar devagar NÃO ricocheteia, achatamento no eixo X e volta a esfera |
+| `parede.test.mjs` (19) | ricochete no chão (80 % lisa / 56 % áspera), tchun de mola, spin tangente, respiro, encostar devagar NÃO ricocheteia, achatamento no eixo X e volta a esfera |
+| `motor.test.mjs` (17) | o motor em bruto: **salto diagonal que quica e mantém o embalo**, quina com normal diagonal (e reflexão para fora dela), parede de 0.4 u a 46 u/s **sem tunelar**, ordem dos materiais na mola, rolar sem escorregar (ω=v/r), topspin a arrancar do repouso, dormir sem jitter, salto diagonal do jogo ponta a ponta |
 | `pancada.test.mjs` (18) | **hitstop na pancada**, empurrão vx 9.0, stun sem controle, ordem das expressões hurt → dizzy → normal, rosto abre durante o dano, dano duplo bloqueado |
-| demais 12 | arte, níveis, moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
+| demais 12 | arte, níveis (`travessia` do bot com plataformas móveis), moedas, chefe, câmara, tapa, camadas, andares, spawn, rosto |
 
-**19/19 suítes verdes** (+ `tapa-view`) e `npm run build` ✓.
+**19/19 suítes verdes** (`motor` incluída, + `tapa-view`) e `npm run build` ✓.
 
 ---
 
