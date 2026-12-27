@@ -109,6 +109,9 @@ export class BallView {
 
       glowMat.colorNode = tslAdd(tslColor('#ff3348').mul(forca), tslColor('#fff2f4').mul(brilho));
       this.glowMat = glowMat;
+      // verniz: o mesmo especular, mais estreito e mais quente (pele oleosa)
+      const especFino = tslPow(tslMax(tslDot(nLocal, meio), tslFloat(0)), tslFloat(64));
+      this.brilhoNode = tslAdd(tslColor('#fff6f7').mul(tslMul(especFino, tslFloat(1.15))), tslColor('#ff5577').mul(tslMul(forca, tslFloat(0.18))));
     } catch (err) {
       console.warn('auréola de profundidade indisponível:', err);
       this.glowMat = null;
@@ -143,30 +146,29 @@ export class BallView {
     this.under.renderOrder = 2;
     this.group.add(this.under);
 
-    // casca "pele oleosa": clearcoat + mapa de rugosidade gerado (brilho molhado)
+    // VERNIZ EM SHADER (substitui a MeshPhysicalNodeMaterial)
+    // A material física do three rebentava aqui dentro:
+    //   "TSL: No stack defined for assign operation … MeshPhysicalNodeMaterial.setupDiffuseColor"
+    // (apanhado em .vite-errors.log). Em vez de remendar, refiz a camada à mão:
+    // um especular estreito calculado dos MESMOS relevos da pele, somado por
+    // cima. Dá brilho molhado, responde ao giro e não toca no código do three.
     try {
-      if (imagery.ready && imagery.roughCanvas) {
-        const rough = imagery.texture(imagery.roughCanvas, { wrapX: true });
-        rough.repeat.set(3, 2);
-        this.shellMat = new THREE.MeshPhysicalNodeMaterial({
-          color: new THREE.Color('#ff5577'),
-          roughness: 0.18,
-          metalness: 0.06,
-          clearcoat: 1,
-          clearcoatRoughness: 0.08,
-          roughnessMap: rough,
+      if (this.brilhoNode) {
+        const vernizMat = new THREE.MeshBasicNodeMaterial({
           transparent: true,
-          opacity: 0.42,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          opacity: 1,
         });
-        this.shell = new THREE.Mesh(this.geo, this.shellMat);
-        this.shell.scale.setScalar(1.005);
+        vernizMat.colorNode = this.brilhoNode;
+        this.shellMat = vernizMat;
+        this.shell = new THREE.Mesh(this.geo, vernizMat);
+        this.shell.scale.setScalar(1.004);
         this.shell.renderOrder = 3;
         this.group.add(this.shell);
       }
     } catch (err) {
-      console.warn('casca brilhante indisponível:', err);
+      console.warn('verniz shader indisponível:', err);
     }
 
     // contorno (casca invertida)
