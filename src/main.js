@@ -2,6 +2,7 @@ import { Game } from './game/game.js';
 import { audio } from './core/audio.js';
 
 const canvas = document.getElementById('stage');
+vigiarConsola();
 
 // reporta o erro para o dev server (grava em .vite-errors.log) — só em dev
 function report(kind, err) {
@@ -15,6 +16,28 @@ function report(kind, err) {
       hasGPU: !!(navigator.gpu),
     };
     fetch('/__log', { method: 'POST', body: JSON.stringify(payload), keepalive: true }).catch(() => {});
+  } catch {}
+}
+
+// erros que o three escreve na consola (ex.: shader WGSL inválido) não passam
+// pelo window.onerror — este gancho apanha-os, com deduplicação e limite.
+function vigiarConsola() {
+  try {
+    if (!import.meta.env || !import.meta.env.DEV) return;
+    const vistos = new Set();
+    const original = console.error.bind(console);
+    console.error = (...args) => {
+      original(...args);
+      try {
+        const txt = args.map((a) => String((a && a.message) || a)).join(' ');
+        const chave = txt.slice(0, 120);
+        if (vistos.size >= 8 || vistos.has(chave)) return;
+        vistos.add(chave);
+        report('console', new Error(txt));
+      } catch {}
+    };
+    window.addEventListener('error', (e) => report('window', e.error || e.message));
+    window.addEventListener('unhandledrejection', (e) => report('promise', e.reason));
   } catch {}
 }
 
